@@ -1,12 +1,27 @@
 ---
 name: agent-workspace
-description: 一套 skill、两种模式的多 Agent 协作规范。workspace 模式面向 code/BA/Deploy 平铺 worktree、demand/bus 分支、多 BA 并行；single 模式面向传统 main/develop/feature 仓库 + 独立 docs 仓库 + 本地 .aw。两者共享角色、claim、handoff、测试/会话预算、消息与写目录规则；按 .aw/config.json 或仓库布局选择模式。
+description: 多 Agent（multi-agent）协作工作区规范（workspace / single 双模式；Git worktree、claim、handoff、WIP=1、MCP、bus、MQTT）。用于初始化/迁移 code/BA/Deploy 平铺 worktree，管理 develop/feature/REQ/release/hotfix 分支与 demand/deploy/bus 线，按 Planner/BA/Guide/Dev/QA/Deploy/Explore/Notifier 分工，执行 WIP=1 认领、队列、handoff/resume、状态/REQ 编号、消息、wake、worktree 回收、发布/回滚。single 用于不改代码布局、独立 docs 仓库 + 本地 .aw 的双仓项目。用户提到多 Agent、多需求并行、worktree、认领、交接、分支污染、工作区迁移、发布/回滚时使用；普通单 Agent、一次性脚本、纯 review 不适用。
 metadata:
-  short-description: 多 Agent 协作（workspace / single 双模式）
-  version: 2.2.0
+  short-description: 多 Agent 协作工作区（workspace/single）
+  version: 2.2.1
 ---
 
 # Agent Workspace
+
+## 什么时候用
+
+- 要把新项目或已有仓库搭成多 Agent 工作区；
+- 要管多需求并行、WIP=1、claim、queue、handoff、worktree 回收；
+- 要按 Planner/BA/Dev/QA/Deploy/Explore 分工；
+- 要排查 worktree / 分支拓扑 / 认领 / 消息通道问题；
+- 要做发布、回滚、部署配置；
+- 已有传统仓库 + 独立 docs 仓库，想用 single 模式接入。
+
+## 什么时候不用
+
+- 普通单 Agent 编码、一次性脚本；
+- 纯代码 review，不涉及角色、认领、worktree；
+- 只需要普通 Git 分支，不需要多 Agent 协作层。
 
 一套 skill，两个模式：
 

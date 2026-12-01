@@ -2,6 +2,14 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。
 
+## [2.2.1] - 2026-12-01
+
+### 优化 SKILL 触发词
+
+- description 增加多 Agent / worktree / claim / handoff / WIP=1 / MCP / bus / MQTT / 发布回滚等触发词；
+- 明确 single 双仓场景与不适用范围，降低普通单 Agent 任务的误触发；
+- SKILL 增加“什么时候用 / 什么时候不用”。
+
 ## [2.2.0] - 2026-11-26
 
 ### 统一入口：只记 aw.py
