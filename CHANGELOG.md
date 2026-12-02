@@ -2,6 +2,14 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。
 
+## [2.6.0] - 2026-12-02
+
+### 新增 Lint Profiles
+
+- 新增 `references/global/lint-profiles.md`：JS/TS、Python、Go、Rust 的 minimal / strict 基线与 CI 命令；
+- 规则仍由 ESLint / Ruff / golangci-lint / clippy 执行，不复制进 aw.py；
+- dev-standards 与 SKILL 增加入口；版本 2.6.0。
+
 ## [2.5.0] - 2026-12-02
 
 ### 补全 Rust 语言规范

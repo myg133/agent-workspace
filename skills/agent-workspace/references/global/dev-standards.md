@@ -45,6 +45,8 @@
 
 空项目或新建后端：接入该语言 **1 个官方 Lint**，不新增第二份配置。老项目已有 Lint 只追加规则，不升级大版本、不搬目录。
 
+完整 minimal / strict 配置见 [lint-profiles.md](lint-profiles.md)。
+
 ### 4.1 Rust
 
 - `cargo fmt --check` + `cargo clippy --all-targets -- -D warnings`；
