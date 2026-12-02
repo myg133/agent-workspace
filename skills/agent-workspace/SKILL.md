@@ -3,7 +3,7 @@ name: agent-workspace
 description: 多 Agent（multi-agent）协作工作区规范（workspace / single 双模式；Git worktree、claim、handoff、WIP=1、MCP、bus、MQTT）。用于初始化/迁移 code/BA/Deploy 平铺 worktree，管理 develop/feature/REQ/release/hotfix 分支与 demand/deploy/bus 线，按 Planner/BA/Guide/Dev/QA/Deploy/Explore/Notifier 分工，执行 WIP=1 认领、队列、handoff/resume、状态/REQ 编号、消息、wake、worktree 回收、发布/回滚。single 用于不改代码布局、独立 docs 仓库 + 本地 .aw 的双仓项目。用户提到多 Agent、多需求并行、worktree、认领、交接、分支污染、工作区迁移、发布/回滚时使用；普通单 Agent、一次性脚本、纯 review 不适用。
 metadata:
   short-description: 多 Agent 协作工作区（workspace/single）
-  version: 2.4.0
+  version: 2.5.0
 ---
 
 # Agent Workspace
@@ -55,7 +55,7 @@ metadata:
 8. **BA 接用户任务先报备**：`msg report`；有 active Planner 发 Planner，否则广播。
 9. **换班不换 agent_id**：handoff → 停进程；同一 `AW_AGENT_ID` 新会话 resume。
 10. **代码默认无注释**：用命名/类型/测试表达意图；禁止 TODO/FIXME、注释掉的代码、给下一个 Agent 的提醒。
-11. **新代码过原生 Lint**：JS/TS 用 ESLint，Python 用 Ruff，Go 用 golangci-lint；不放宽规则来通过。
+11. **新代码过原生 Lint**：JS/TS 用 ESLint，Python 用 Ruff，Go 用 golangci-lint，Rust 用 clippy/fmt；不放宽规则来通过。
 
 共享细节：
 

@@ -21,6 +21,7 @@
 - Python 第 1/2 行编码声明；
 - Go 的 `//go:`、`//+build`、`//export`、`//line`，以及 `import "C"` 前的 cgo 前言；
 - TypeScript 的 `/// <reference`；
+- Rust 的 `///` / `//!` 公开 API 文档注释，以及 unsafe 前的 `// SAFETY:`；
 - 法律要求的 license/copyright header。
 
 ## 3. 删注释的方法
@@ -39,9 +40,18 @@
 | JS / TS | ESLint（官方推荐配置） | 项目已安装的 TypeScript 或 Babel | 不用 `removeComments: true`；JSX/TSX 的 `{/* ... */}` 连外层空 `{}` 一起删；打开未使用变量规则 |
 | Python | Ruff | `tokenize` 删 `#` 注释；`ast` 处理单独成句字符串 | 删完用 `compile` 复核；赋给变量/传参/返回值的字符串保留 |
 | Go | golangci-lint | `go/parser` 取注释区间 | 跳过编译指令；删完 `ParseFile` 复核 |
+| Rust | `cargo clippy` + `cargo fmt --check` | `rustc`/`syn` 或嵌套块扫描 | `///` / `//!` 只作公开 API 文档；`// SAFETY:` 用于 unsafe；`/* */` 可嵌套 |
 | 其它 | 项目现有官方 Lint | 标准库词法器按区间删 | 没有词法器就跳过并说明，不硬删 |
 
 空项目或新建后端：接入该语言 **1 个官方 Lint**，不新增第二份配置。老项目已有 Lint 只追加规则，不升级大版本、不搬目录。
+
+### 4.1 Rust
+
+- `cargo fmt --check` + `cargo clippy --all-targets -- -D warnings`；
+- 默认不写实现注释；`///` / `//!` 只写公开 API 契约；
+- 所有 `unsafe` / `transmute` 必须限定在封装层，并在紧邻位置写 `// SAFETY:` 说明不变量；
+- `unwrap` / `expect` 只在能证明不变量时使用，否则返回 `Result`；
+- `/* ... */` 支持嵌套，删除时按嵌套深度成对处理。
 
 ## 5. 高危 API
 

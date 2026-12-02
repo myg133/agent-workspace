@@ -2,6 +2,14 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。
 
+## [2.5.0] - 2026-12-02
+
+### 补全 Rust 语言规范
+
+- dev-standards 增加 Rust：clippy/fmt、嵌套块注释、`///` / `//!` 文档注释、`// SAFETY:`、unsafe/transmute/wrap 规则；
+- 注释门禁支持 Rust 嵌套 `/* */`，允许公开文档注释和 `// SAFETY:`；
+- 增加 Rust 注释测试；版本 2.5.0。
+
 ## [2.4.0] - 2026-12-02
 
 ### 新增：注释门禁与 pre-commit

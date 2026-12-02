@@ -68,7 +68,8 @@ def _skip_string(text: str, i: int) -> tuple[int, int]:
     return i, line
 
 
-def _scan_c_like(text: str, hash_comments: bool = False) -> list[tuple[int, str]]:
+def _scan_c_like(text: str, hash_comments: bool = False, nested_blocks: bool = False,
+                 rust: bool = False) -> list[tuple[int, str]]:
     out: list[tuple[int, str]] = []
     i, line = 0, 1
     while i < len(text):
@@ -87,14 +88,30 @@ def _scan_c_like(text: str, hash_comments: bool = False) -> list[tuple[int, str]
             ok = (C_DIRECTIVE.match(body) or LICENSE.search(body)
                   or body.startswith("//go:") or body.startswith("//+build")
                   or body.startswith("//export") or body.startswith("//line")
-                  or body.startswith("/// <reference"))
+                  or body.startswith("/// <reference")
+                  or (rust and (body.startswith("///") or body.startswith("//!")
+                                or body.startswith("// SAFETY:"))))
             if not ok:
                 out.append((line, body.strip()))
             i = end
             continue
         if c == "/" and text[i:i + 2] == "/*":
-            end = text.find("*/", i + 2)
-            end = len(text) if end < 0 else end + 2
+            if nested_blocks:
+                depth = 1
+                j = i + 2
+                while j < len(text) and depth:
+                    if text[j:j + 2] == "/*":
+                        depth += 1
+                        j += 2
+                    elif text[j:j + 2] == "*/":
+                        depth -= 1
+                        j += 2
+                    else:
+                        j += 1
+                end = j
+            else:
+                end = text.find("*/", i + 2)
+                end = len(text) if end < 0 else end + 2
             body = text[i:end]
             ok = (LICENSE.search(body) or C_DIRECTIVE.match(body)
                   or body.startswith("/*!") or body.startswith("/* eslint")
@@ -121,7 +138,7 @@ def scan_text(text: str, suffix: str) -> list[tuple[int, str]]:
     if suffix in PY:
         return _scan_python(text)
     if suffix in C_LIKE:
-        return _scan_c_like(text)
+        return _scan_c_like(text, nested_blocks=(suffix == ".rs"), rust=(suffix == ".rs"))
     if suffix in HASH_LIKE:
         return _scan_c_like(text, hash_comments=True)
     return []
