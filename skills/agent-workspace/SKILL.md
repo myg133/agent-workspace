@@ -3,7 +3,7 @@ name: agent-workspace
 description: 多 Agent（multi-agent）协作工作区规范（workspace / single 双模式；Git worktree、claim、handoff、WIP=1、MCP、bus、MQTT）。用于初始化/迁移 code/BA/Deploy 平铺 worktree，管理 develop/feature/REQ/release/hotfix 分支与 demand/deploy/bus 线，按 Planner/BA/Guide/Dev/QA/Deploy/Explore/Notifier 分工，执行 WIP=1 认领、队列、handoff/resume、状态/REQ 编号、消息、wake、worktree 回收、发布/回滚。single 用于不改代码布局、独立 docs 仓库 + 本地 .aw 的双仓项目。用户提到多 Agent、多需求并行、worktree、认领、交接、分支污染、工作区迁移、发布/回滚时使用；普通单 Agent、一次性脚本、纯 review 不适用。
 metadata:
   short-description: 多 Agent 协作工作区（workspace/single）
-  version: 2.3.0
+  version: 2.4.0
 ---
 
 # Agent Workspace
@@ -70,6 +70,16 @@ metadata:
 - [通信层 Port/Adapter](references/comm/README.md)
 - [消息机制](references/global/messaging.md)、[通道](references/global/transport.md)
 - [子 Agent 契约](references/roles/subagent-contract.md)
+
+代码门禁：
+
+~~~bash
+python <skill>/scripts/aw.py lint comments --staged
+python <skill>/scripts/aw.py hook install --pre-commit
+python <skill>/scripts/aw.py hook status --pre-commit
+~~~
+
+workspace 钩子装在 workspace 仓库；single 钩子装在 `code_root` 的 git 仓库。
 
 ## 2. 角色
 

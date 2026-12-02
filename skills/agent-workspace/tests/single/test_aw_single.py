@@ -193,6 +193,21 @@ class SingleCase(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("（无认领）", out.stdout)
 
+    def test_comment_lint_and_pre_commit(self):
+        (self.code / "bad.py").write_text("# bad\n", encoding="utf-8")
+        out = run(["lint", "comments", "app/bad.py"], self.tmp)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("app/bad.py:1", out.stdout)
+        git(["add", "bad.py"], self.code)
+        staged = run(["lint", "comments", "--staged"], self.tmp)
+        self.assertEqual(staged.returncode, 1)
+        self.assertIn("bad.py:1", staged.stdout)
+        installed = run(["hook", "install"], self.tmp)
+        self.assertEqual(installed.returncode, 0, installed.stderr)
+        hook = self.code / ".git" / "hooks" / "pre-commit"
+        self.assertTrue(hook.exists())
+        self.assertIn("lint comments --staged", hook.read_text(encoding="utf-8"))
+
     def test_path_check_boundaries(self):
         inside = run(["path", "check", str(self.tmp / "tmp.txt")], self.tmp, self.env)
         self.assertEqual(inside.returncode, 0, inside.stderr)

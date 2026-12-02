@@ -2,6 +2,16 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。
 
+## [2.4.0] - 2026-12-02
+
+### 新增：注释门禁与 pre-commit
+
+- `aw.py lint comments [paths] [--staged]`：Python/JS/TS/Go 等注释检查；
+- `aw.py hook install --pre-commit` / `hook status --pre-commit`；
+- workspace 钩子装 workspace 仓库；single 钩子装 code_root 的 git 仓库；
+- 支持 worktree：`--staged` 用当前 git worktree 的 index；
+- 新增 workspace/single 测试；版本 2.4.0。
+
 ## [2.3.0] - 2026-12-02
 
 ### 吸收开发规范：无注释、原生 Lint、交付纪律

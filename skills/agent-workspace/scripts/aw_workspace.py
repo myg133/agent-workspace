@@ -23,6 +23,9 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from aw_comments import check as check_comments, report as report_comments
+
 SKILL_DIR = Path(__file__).resolve().parent.parent
 TEMPLATE_DIR = SKILL_DIR / "assets" / "templates"
 ROOT_FILES = {".gitignore", "README.md"}
@@ -3490,6 +3493,7 @@ def _scan_bus(root: Path) -> tuple[list[dict], list[tuple[str, str]]]:
 
 
 HOOK_MARKER = "agent-workspace pre-push"
+PRE_COMMIT_MARKER = "agent-workspace pre-commit"
 
 
 def _pre_push_path(root: Path) -> Path:
@@ -3521,17 +3525,46 @@ def _install_pre_push(root: Path, force: bool = False) -> tuple[Path, bool]:
     return path, True
 
 
+def _install_pre_commit(root: Path, force: bool = False) -> tuple[Path, bool]:
+    path = _pre_push_path(root).with_name("pre-commit")
+    if path.exists():
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if PRE_COMMIT_MARKER in text and not force:
+            return path, False
+        if PRE_COMMIT_MARKER not in text and not force:
+            raise GitError("已存在 %s；用 --force 覆盖" % path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    aw_py = Path(__file__).resolve().parent / "aw.py"
+    script = (
+        "#!/bin/sh\n"
+        "# %s\n"
+        'exec "%s" "%s" --repo "%s" lint comments --staged\n'
+        % (PRE_COMMIT_MARKER, sys.executable, aw_py, root.resolve())
+    )
+    write_text(path, script)
+    try:
+        os.chmod(path, 0o755)
+    except OSError:
+        pass
+    return path, True
+
+
 def cmd_hook(args) -> int:
     root = repo_root()
-    path = _pre_push_path(root)
+    pre_commit = bool(getattr(args, "pre_commit", False))
+    path = _pre_push_path(root).with_name("pre-commit") if pre_commit else _pre_push_path(root)
+    marker = PRE_COMMIT_MARKER if pre_commit else HOOK_MARKER
     if args.action == "status":
-        if path.exists() and HOOK_MARKER in path.read_text(encoding="utf-8", errors="replace"):
+        if path.exists() and marker in path.read_text(encoding="utf-8", errors="replace"):
             print("INSTALLED %s" % path)
             return 0
         print("MISSING %s" % path)
         return 3
     try:
-        path, changed = _install_pre_push(root, force=args.force)
+        if pre_commit:
+            path, changed = _install_pre_commit(root, force=args.force)
+        else:
+            path, changed = _install_pre_push(root, force=args.force)
     except GitError as exc:
         print(str(exc), file=sys.stderr)
         return 3
@@ -4401,6 +4434,28 @@ def _ensure_watch(root: Path, args) -> int:
         pass
     print("WATCH_START_FAILED 见 %s%s" % (err, ("\n" + tail) if tail else ""), file=sys.stderr)
     return 3
+
+
+def cmd_lint(args) -> int:
+    root = repo_root().resolve()
+    base = Path.cwd().resolve()
+    try:
+        base.relative_to(root)
+    except ValueError:
+        base = root
+    if getattr(args, "staged", False):
+        proc = git("rev-parse", "--show-toplevel", cwd=Path.cwd(), check=False)
+        if proc.returncode == 0 and proc.stdout.strip():
+            candidate = Path(proc.stdout.strip()).resolve()
+            try:
+                candidate.relative_to(root)
+                base = candidate
+            except ValueError:
+                base = root
+    findings, skipped, errors = check_comments(
+        root, staged=getattr(args, "staged", False),
+        paths=getattr(args, "paths", None) or None, git_root=base)
+    return report_comments(findings, skipped, errors, getattr(args, "json", False))
 
 
 def cmd_path(args) -> int:
@@ -5353,8 +5408,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_hook = sub.add_parser("hook", help="安装/查看 git hooks（pre-push 校验 bus 格式）")
     p_hook.add_argument("action", choices=["install", "status"])
+    p_hook.add_argument("--pre-commit", action="store_true")
     p_hook.add_argument("--force", action="store_true")
     p_hook.set_defaults(func=cmd_hook)
+
+    p_lint = sub.add_parser("lint", help="代码规范检查")
+    p_lint.add_argument("action", choices=["comments"])
+    p_lint.add_argument("paths", nargs="*")
+    p_lint.add_argument("--staged", action="store_true")
+    p_lint.add_argument("--json", action="store_true")
+    p_lint.set_defaults(func=cmd_lint)
 
     p_path = sub.add_parser("path", help="写入路径边界检查")
     p_path.add_argument("action", choices=["check"])

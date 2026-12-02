@@ -75,6 +75,26 @@ class WorkspaceCase(unittest.TestCase):
         self.assertIn("branch refs/heads/deploy", wt)
         self.assertTrue((self.repo / "BA" / "dispatch" / "agent-registry.md").exists())
 
+    def test_comment_lint_and_pre_commit(self):
+        code = self.repo / "code"
+        (code / "bad.py").write_text("# bad\nx = 1 # bad\n", encoding="utf-8")
+        out = run(["lint", "comments", "bad.py"], code)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("bad.py:1", out.stdout)
+        (code / "bad.py").write_text("#!/usr/bin/env python3\nx = 1\n", encoding="utf-8")
+        out = run(["lint", "comments", "bad.py"], code)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        installed = run(["hook", "install", "--pre-commit"], self.repo)
+        self.assertEqual(installed.returncode, 0, installed.stderr)
+        hook = self.repo / ".git" / "hooks" / "pre-commit"
+        self.assertTrue(hook.exists())
+        self.assertIn("lint comments --staged", hook.read_text(encoding="utf-8"))
+        (code / "bad.py").write_text("# bad\n", encoding="utf-8")
+        git(["add", "bad.py"], code)
+        staged = run(["lint", "comments", "--staged"], code)
+        self.assertEqual(staged.returncode, 1)
+        self.assertIn("bad.py:1", staged.stdout)
+
     def test_path_check_boundaries(self):
         inside = run(["path", "check", str(self.repo / "tmp.txt")], self.repo, agent=None)
         self.assertEqual(inside.returncode, 0, inside.stderr)

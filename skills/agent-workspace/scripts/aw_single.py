@@ -22,6 +22,9 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from aw_comments import check as check_comments, report as report_comments
+
 REQ_RE = re.compile(r"^REQ-[A-Z0-9]+(?:-[A-Z0-9]+)*$")
 REQ_FORMAT_HINT = "REQ 格式应为 REQ-001 / REQ-ONT-C1"
 STATE_DIR = ".aw"
@@ -1718,6 +1721,79 @@ def _run_watch_once(root: Path, args, seed_read: bool = False) -> int:
     return 0 if events else 3
 
 
+SINGLE_HOOK_MARKER = "agent-workspace-single pre-commit"
+
+
+def _single_hook_path(cfg: dict, name: str) -> Path:
+    code = Path(cfg["code_root"]).resolve()
+    common = git("rev-parse", "--git-common-dir", cwd=code, check=False).stdout.strip()
+    base = Path(common) if common else code / ".git"
+    if not base.is_absolute():
+        base = (code / base).resolve()
+    return base / "hooks" / name
+
+
+def _install_single_pre_commit(root: Path, cfg: dict, force: bool = False) -> tuple[Path, bool]:
+    path = _single_hook_path(cfg, "pre-commit")
+    if path.exists():
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if SINGLE_HOOK_MARKER in text and not force:
+            return path, False
+        if SINGLE_HOOK_MARKER not in text and not force:
+            raise ToolError("已存在 %s；用 --force 覆盖" % path, 3)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    aw_py = Path(__file__).resolve().parent / "aw.py"
+    script = (
+        "#!/bin/sh\n"
+        "# %s\n"
+        'exec "%s" "%s" --repo "%s" lint comments --staged\n'
+        % (SINGLE_HOOK_MARKER, sys.executable, aw_py, root.resolve())
+    )
+    path.write_text(script, encoding="utf-8")
+    try:
+        os.chmod(path, 0o755)
+    except OSError:
+        pass
+    return path, True
+
+
+def cmd_hook(args) -> int:
+    root, cfg = load_config(args)
+    path = _single_hook_path(cfg, "pre-commit")
+    if args.action == "status":
+        if path.exists() and SINGLE_HOOK_MARKER in path.read_text(encoding="utf-8", errors="replace"):
+            print("INSTALLED %s" % path)
+            return 0
+        print("MISSING %s" % path)
+        return 3
+    path, changed = _install_single_pre_commit(root, cfg, force=args.force)
+    print("%s %s" % ("INSTALLED" if changed else "ALREADY", path))
+    return 0
+
+
+def cmd_lint(args) -> int:
+    root, cfg = load_config(args)
+    root = root.resolve()
+    base = Path.cwd().resolve()
+    try:
+        base.relative_to(root)
+    except ValueError:
+        base = root
+    if getattr(args, "staged", False):
+        proc = git("rev-parse", "--show-toplevel", cwd=Path.cwd(), check=False)
+        if proc.returncode == 0 and proc.stdout.strip():
+            candidate = Path(proc.stdout.strip()).resolve()
+            try:
+                candidate.relative_to(root)
+                base = candidate
+            except ValueError:
+                base = Path(cfg["code_root"]).resolve()
+    findings, skipped, errors = check_comments(
+        root, staged=getattr(args, "staged", False),
+        paths=getattr(args, "paths", None) or None, git_root=base)
+    return report_comments(findings, skipped, errors, getattr(args, "json", False))
+
+
 def cmd_path(args) -> int:
     root, _cfg = load_config(args)
     target = Path(args.path).expanduser()
@@ -1962,6 +2038,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_presence = sub.add_parser("presence", help="查看本地 agent 在线状态")
     p_presence.add_argument("--json", action="store_true")
     p_presence.set_defaults(func=cmd_presence)
+
+    p_hook = sub.add_parser("hook", help="Git hooks")
+    p_hook.add_argument("action", choices=["install", "status"])
+    p_hook.add_argument("--pre-commit", action="store_true")
+    p_hook.add_argument("--force", action="store_true")
+    p_hook.set_defaults(func=cmd_hook)
+
+    p_lint = sub.add_parser("lint", help="代码规范检查")
+    p_lint.add_argument("action", choices=["comments"])
+    p_lint.add_argument("paths", nargs="*")
+    p_lint.add_argument("--staged", action="store_true")
+    p_lint.add_argument("--json", action="store_true")
+    p_lint.set_defaults(func=cmd_lint)
 
     p_path = sub.add_parser("path", help="写入路径边界检查")
     p_path.add_argument("action", choices=["check"])

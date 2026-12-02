@@ -65,6 +65,9 @@
 ## 7. 检查与钩子
 
 - 新代码必须过：语言原生 Lint + 类型检查 + 原构建 + 相关测试；
+- 注释检查：`aw.py lint comments [paths...]`；只查本次改动用 `--staged`；
+- 安装 pre-commit：`aw.py hook install --pre-commit`；查看：`aw.py hook status --pre-commit`；
+- workspace 钩子装在 workspace 仓库；single 钩子装在 `code_root` 的 git 仓库；
 - 不放宽/删除已有 Lint 规则来通过；只有用户明确要求才追加规则；
 - 检查接到“写完必须跑”的位置：项目 pre-commit，或 Agent 的 stop/subagentStop hook；
 - 现有 hook 只追加，不覆盖；命中用非零退出拒绝提交；
