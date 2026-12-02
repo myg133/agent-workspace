@@ -33,6 +33,7 @@
 - 核心算法、并发、权限、Bug 回归可先写测试；CRUD / 配置 / UI 不强制 TDD；
 - 小步提交，信息带 REQ；
 - 更新本 worktree 的 `CHANGELOG.md`（若项目有）；
+- 代码默认不写注释；命名/类型/测试表达意图，规范见 [dev-standards.md](../../global/dev-standards.md)；
 - 中间产物放 `.local/`，不提交。
 
 ## 4. 提交前快速门禁

@@ -3,7 +3,7 @@ name: agent-workspace
 description: 多 Agent（multi-agent）协作工作区规范（workspace / single 双模式；Git worktree、claim、handoff、WIP=1、MCP、bus、MQTT）。用于初始化/迁移 code/BA/Deploy 平铺 worktree，管理 develop/feature/REQ/release/hotfix 分支与 demand/deploy/bus 线，按 Planner/BA/Guide/Dev/QA/Deploy/Explore/Notifier 分工，执行 WIP=1 认领、队列、handoff/resume、状态/REQ 编号、消息、wake、worktree 回收、发布/回滚。single 用于不改代码布局、独立 docs 仓库 + 本地 .aw 的双仓项目。用户提到多 Agent、多需求并行、worktree、认领、交接、分支污染、工作区迁移、发布/回滚时使用；普通单 Agent、一次性脚本、纯 review 不适用。
 metadata:
   short-description: 多 Agent 协作工作区（workspace/single）
-  version: 2.2.1
+  version: 2.3.0
 ---
 
 # Agent Workspace
@@ -54,9 +54,13 @@ metadata:
 7. **写入目录限定**：只写项目根/当前 worktree；临时 `.aw/tmp/`，导出 `.aw/exports/<REQ>/`；禁止盘根、`%TEMP%`、Desktop、Downloads、`..` 逃逸。
 8. **BA 接用户任务先报备**：`msg report`；有 active Planner 发 Planner，否则广播。
 9. **换班不换 agent_id**：handoff → 停进程；同一 `AW_AGENT_ID` 新会话 resume。
+10. **代码默认无注释**：用命名/类型/测试表达意图；禁止 TODO/FIXME、注释掉的代码、给下一个 Agent 的提醒。
+11. **新代码过原生 Lint**：JS/TS 用 ESLint，Python 用 Ruff，Go 用 golangci-lint；不放宽规则来通过。
 
 共享细节：
 
+- [开发规范：无注释 / 原生 Lint / 边界](references/global/dev-standards.md)
+- [非代码交付与协作纪律](references/global/delivery.md)
 - [测试预算](references/global/testing.md)
 - [会话预算](references/global/session-budget.md)
 - [探索权唯一](references/global/exploration.md)
@@ -147,7 +151,8 @@ python <skill>/scripts/aw.py msg report --subject "用户新任务" --body "..."
 |------|------|
 | 不确定模式 | 本页 + `aw.py onboard` / 配置检查 |
 | workspace BA / Planner | 角色文档 + `global/state-machine` + `global/concurrency` + `global/messaging` |
-| workspace Dev / QA / Explore | 对应角色 + `global/exploration` + `global/task-sizing` |
+| workspace Dev / QA / Explore | 对应角色 + `global/exploration` + `global/task-sizing` + `global/dev-standards` |
+| 写方案/汇报/评审 | `global/delivery` |
 | single BA / Planner | `references/single/workflow.md` + 角色 + 共享预算 |
 | single Dev / QA | `references/single/workflow.md` + 角色 + 共享预算 |
 | 发布/巡检 | `references/lifecycle/` |

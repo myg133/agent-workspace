@@ -1,6 +1,7 @@
 # BA（主 Agent）
 
 > 层级：主会话 / 独立会话｜docs 的唯一写者｜持有 claim｜派 Dev / QA。
+> 非代码交付按 [delivery.md](../../global/delivery.md) 的四段式。
 
 ## 1. 定位
 

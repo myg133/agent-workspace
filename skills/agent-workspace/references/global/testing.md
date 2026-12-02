@@ -74,7 +74,7 @@ CRUD、配置、UI 布局、一次性脚本不强制。
 
 - 本次改动的目标测试通过；
 - related 测试通过；
-- lint / 类型检查通过；
+- 语言原生 lint / 类型检查通过（见 [dev-standards.md](dev-standards.md)）；
 - 没有未解释的失败。
 
 其他规则：

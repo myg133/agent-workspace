@@ -2,6 +2,15 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。
 
+## [2.3.0] - 2026-12-02
+
+### 吸收开发规范：无注释、原生 Lint、交付纪律
+
+- 新增 `references/global/dev-standards.md`：默认无注释、语言原生 Lint、注释删除例外、高危 API、目录边界、检查钩子；
+- 新增 `references/global/delivery.md`：非代码四段式、不矫枉过正、风险分级评审、Token 止损；
+- Dev/QA 角色增加无注释、原生 Lint、高危 API 检查；BA/Planner 增加四段式交付；
+- SKILL 硬规则与 README 同步；版本 2.3.0。
+
 ## [2.2.1] - 2026-12-01
 
 ### 优化 SKILL 触发词

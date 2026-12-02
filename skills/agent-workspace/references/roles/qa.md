@@ -5,6 +5,7 @@
 独立验证者：**只读、只报告、不提交**。
 
 > 先读 [subagent-contract.md](subagent-contract.md)：子 Agent 的公共边界。
+> 代码规范见 [dev-standards.md](../global/dev-standards.md)。
 
 ## 1. 两个阶段
 
@@ -39,11 +40,12 @@
 □ 外部输入已校验
 □ 无硬编码密钥 / 调试后门
 □ 权限与鉴权检查到位
+□ 高危 API（eval/exec/new Function、吞错、sleep）只在约定封装目录
 
 质量
-□ 无 TODO/FIXME、无注释掉的代码、无调试输出
+□ 无解释性注释、TODO/FIXME、注释掉的代码、调试输出
 □ 无重复实现、无未使用依赖
-□ Lint / 类型检查通过
+□ 语言原生 Lint / 类型检查通过
 
 测试
 □ 断言有意义（不是 assert True）

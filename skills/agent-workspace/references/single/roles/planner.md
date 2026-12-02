@@ -1,6 +1,7 @@
 # Planner（可选）
 
 > 层级：独立会话（可选）｜只写 docs 的规划文件｜不领 claim、不写 status、不写代码。
+> 非代码交付按 [delivery.md](../../global/delivery.md) 的四段式。
 
 ## 0. 会话预算
 

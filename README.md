@@ -23,6 +23,7 @@
 | 子 Agent 跑太大、反复 compaction | BA 先做任务预检和切片；子 Agent 只做开工自检，第一次 compaction 就停 |
 | 临时/导出文件乱写盘根 | 写目录限定：`.aw/tmp` / `.aw/exports/<REQ>`；禁止 `%TEMP%`、`C:/tmp`、`D:/tmp` |
 | 子 Agent 收到父 BA 消息 | spawn 设 `AW_SUBAGENT=1` / `AW_NO_MSG=1`；extension 只投 authoritative session；`aw.py` 拒绝 `msg/watch/claim` |
+| 用注释解释补丁、越写越多 | 默认无注释：命名/类型/测试表达意图；语言原生 Lint 兜底；存量分批清 |
 
 ## 适用范围
 

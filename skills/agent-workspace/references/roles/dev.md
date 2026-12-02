@@ -7,6 +7,8 @@
 
 你是执行者：在一个 `feature-REQ-xxx` worktree 里完成**一个**需求。
 
+> 代码默认不写注释；先读 [dev-standards.md](../global/dev-standards.md)。
+
 ## 1. 定位
 
 | 项 | 值 |
@@ -67,7 +69,7 @@ ls  <repo-root>/BA/demands/REQ-001-*/test-cases/
 1. 追溯性矩阵：每条 AC → 代码位置 → 测试位置 / 手工验证 / 未验证
    写入 feature-meta/traceability.md
 2. fast lane 单测全绿；related 测试通过（详见 testing.md 的三档执行）
-3. Lint 通过；无 TODO/FIXME；无 console.log/debugger
+3. 语言原生 Lint / 类型检查通过；无解释性注释、TODO/FIXME、注释掉的代码、console.log/debugger
 4. 无硬编码密钥；新增依赖已获批准
 5. 测试预算：新增测试 ≤3；未跑 full / 集成项写明命令、原因和状态
 6. 写入 feature-meta/verification-report.md（含 Handoff 段）
