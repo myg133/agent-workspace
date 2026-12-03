@@ -2,6 +2,14 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。
 
+## [2.8.0] - 2026-12-03
+
+### Rust 构建要求：sccache + cargo-sweep
+
+- Rust 构建必须设置 `RUSTC_WRAPPER=sccache`，CI 缓存 `SCCACHE_DIR` + `target`；
+- 构建前/定时执行 `cargo sweep --time 7`，禁止和构建并行，不用 `cargo clean` 代替；
+- dev-standards 与 lint-profiles 同步；版本 2.8.0。
+
 ## [2.7.1] - 2026-12-03
 
 ### 修复合并版 single 文档残留

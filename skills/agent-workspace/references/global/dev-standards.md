@@ -55,6 +55,41 @@
 - `unwrap` / `expect` 只在能证明不变量时使用，否则返回 `Result`；
 - `/* ... */` 支持嵌套，删除时按嵌套深度成对处理。
 
+### 4.2 Rust 构建缓存
+
+所有 Rust 构建必须启用 sccache，并定期用 cargo-sweep 清理过期产物：
+
+~~~bash
+# 一次性安装（版本按项目 CI 固定）
+cargo install sccache --locked
+cargo install cargo-sweep --locked
+
+export RUSTC_WRAPPER=sccache
+export SCCACHE_DIR="$HOME/.cache/sccache"
+
+# 构建前清理超过 7 天的 target 产物；不要和正在跑的 build 并行
+cargo sweep --time 7
+
+cargo build --locked
+cargo clippy --all-targets --locked -- -D warnings
+sccache --show-stats
+~~~
+
+- Windows：`$env:RUSTC_WRAPPER="sccache"`；
+- 也可以在 Cargo 配置里写死：
+
+~~~toml
+[build]
+rustc-wrapper = "sccache"
+~~~
+
+- CI 必须缓存 `SCCACHE_DIR`（以及需要的 `target`），缓存 key 带 Rust 版本 + `Cargo.lock`；
+- 缓存里禁止放密钥、token、生产配置；
+- `cargo-sweep` 的 `--time` 按项目定，默认 7 天；不要让清理和构建并行；
+- 不要用 `cargo clean` 代替 sweep，否则每次全量重建；
+- sccache 启动/命中失败时，构建应失败并暴露日志，不要静默退回无缓存。
+
+
 ## 5. 高危 API
 
 默认只准备三类，例外目录之外才算违规：

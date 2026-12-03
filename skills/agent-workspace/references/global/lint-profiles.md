@@ -98,19 +98,29 @@ golangci-lint run
 
 ## 4. Rust
 
-工具：rustfmt + clippy。minimal：
+工具：rustfmt + clippy + sccache + cargo-sweep。minimal：
 
 ~~~bash
+# Windows: $env:RUSTC_WRAPPER="sccache"
+export RUSTC_WRAPPER=sccache
+export SCCACHE_DIR="$HOME/.cache/sccache"
+
+cargo sweep --time 7
 cargo fmt --check
-cargo clippy --all-targets -- -D warnings
+cargo build --locked
+cargo clippy --all-targets --locked -- -D warnings
+sccache --show-stats
 ~~~
 
 strict 追加：
 
 ~~~bash
-cargo clippy --all-targets -- -D warnings -W clippy::undocumented_unsafe_blocks -W clippy::unwrap_used -W clippy::expect_used
+cargo clippy --all-targets --locked -- -D warnings -W clippy::undocumented_unsafe_blocks -W clippy::unwrap_used -W clippy::expect_used
 ~~~
 
+- 构建必须走 sccache，CI 缓存 `SCCACHE_DIR` + `target`；
+- `cargo sweep --time 7` 在构建前或定时清理，不能和构建并行；
+- 不用 `cargo clean` 代替 sweep；
 - `///` / `//!` 只写公开 API 契约；
 - `unsafe` / `transmute` 限定在封装层，必须有 `// SAFETY:`；
 - `unwrap` / `expect` 只在能证明不变量时使用；
