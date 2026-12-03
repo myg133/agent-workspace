@@ -1,9 +1,9 @@
 ---
 name: agent-workspace
-description: 多 Agent（multi-agent）协作工作区规范（workspace / single 双模式；Git worktree、claim、handoff、WIP=1、MCP、bus、MQTT）。用于初始化/迁移 code/BA/Deploy 平铺 worktree，管理 develop/feature/REQ/release/hotfix 分支与 demand/deploy/bus 线，按 Planner/BA/Guide/Dev/QA/Deploy/Explore/Notifier 分工，执行 WIP=1 认领、队列、handoff/resume、状态/REQ 编号、消息、wake、worktree 回收、发布/回滚。single 用于不改代码布局、独立 docs 仓库 + 本地 .aw 的双仓项目。用户提到多 Agent、多需求并行、worktree、认领、交接、分支污染、工作区迁移、发布/回滚时使用；普通单 Agent、一次性脚本、纯 review 不适用。
+description: 多 Agent（multi-agent）协作工作区规范（workspace / single 双模式；Git worktree、claim、handoff、WIP=1、MCP、bus、MQTT）。用于初始化/迁移 code/BA/Deploy 平铺 worktree，管理 develop/feature/REQ/release/hotfix 分支与 demand/deploy/bus 线，按 Planner/BA/Guide/Dev/QA/Deploy/Explore/Notifier 分工，执行 WIP=1 认领、队列、handoff/resume、状态/REQ 编号、消息、wake、worktree 回收、发布/回滚。single 用于不改代码布局、独立 docs 仓库 + 本地 .aw 的双仓项目。用户提到多 Agent、多需求并行、worktree、认领、交接、分支污染、工作区迁移、发布/回滚时使用；普通单 Agent 自己编码（没有 BA/Planner 角色）、一次性脚本、纯 review 不适用。
 metadata:
   short-description: 多 Agent 协作工作区（workspace/single）
-  version: 2.6.0
+  version: 2.7.0
 ---
 
 # Agent Workspace
@@ -19,9 +19,11 @@ metadata:
 
 ## 什么时候不用
 
-- 普通单 Agent 编码、一次性脚本；
+- 普通单 Agent 自己编码（当前会话不是 BA/Planner、也没有 claim/worktree）、一次性脚本；
 - 纯代码 review，不涉及角色、认领、worktree；
 - 只需要普通 Git 分支，不需要多 Agent 协作层。
+
+> 如果当前会话已经是 BA/Planner，或已有 claim/worktree，即使任务看起来像普通编码，也按本 skill 走；BA 不得因为“单文件/简单”自己实现。
 
 一套 skill，两个模式：
 
@@ -47,7 +49,7 @@ metadata:
 
 1. **一个需求，一个容器**：一个 REQ 一个 worktree；合并/关闭即回收。
 2. **一个事实，一个写者**：状态只有 BA 改；claim 只有本人持；契约只有 owner 批。
-3. **WIP=1**：一个 agent 同时只持一个 REQ；先 claim，再实现。
+3. **WIP=1**：一个 agent 同时只持一个 REQ；先 claim，再交给对应角色执行。
 4. **子 Agent 不接消息**：不接 inbox / 不 watch / 不 claim / 不写 bus；只读任务卡和 evidence，结果交回父 BA。
 5. **探索权唯一**：BA 只做业务/文档探索；Explore/Dev 是代码探索 owner；fresh 子 Agent 默认零上下文。
 6. **任务预检 + 开工自检**：BA 切片；子 Agent 只验 evidence/HEAD/入口/测试命令；第一次 compaction 就停。
@@ -56,6 +58,7 @@ metadata:
 9. **换班不换 agent_id**：handoff → 停进程；同一 `AW_AGENT_ID` 新会话 resume。
 10. **代码默认无注释**：用命名/类型/测试表达意图；禁止 TODO/FIXME、注释掉的代码、给下一个 Agent 的提醒。
 11. **新代码过原生 Lint**：JS/TS 用 ESLint，Python 用 Ruff，Go 用 golangci-lint，Rust 用 clippy/fmt；不放宽规则来通过。
+12. **BA 不自己实现/测试/部署**：实现必须 spawn Dev，验证派 QA，发布派 Deploy；单文件、10 轮内完成都不是例外。
 
 共享细节：
 

@@ -30,7 +30,7 @@
 
 ## 2.0 接用户任务先报备
 
-用户直接把任务交给 BA 时，BA 先报备，再 claim / 实现。
+用户直接把任务交给 BA 时，BA 先报备，再 claim / 派单；实现类任务不得自己动手。
 
 ~~~bash
 python scripts/aw.py msg report \

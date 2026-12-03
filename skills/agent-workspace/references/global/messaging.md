@@ -48,7 +48,7 @@ AW_SESSION_ID=<子会话 id>
 
 ## 0.2 BA 接用户任务先报备
 
-用户直接把任务交给 BA 时，BA 先报备，再 claim / 实现。
+用户直接把任务交给 BA 时，BA 先报备，再 claim / 派单；实现类任务不得自己动手。
 
 ~~~bash
 aw.py msg report --subject "用户新任务：REQ-001" \

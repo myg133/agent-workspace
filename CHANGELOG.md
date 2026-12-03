@@ -2,6 +2,15 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。
 
+## [2.7.0] - 2026-12-03
+
+### 修复：BA 又自己实现、不 spawn
+
+- 清除文档里“再 claim / 实现”的错误措辞，统一为“claim / 派单”；
+- session-budget 区分实现类与非实现类：实现类必须 spawn，单文件/10 轮内不是例外；
+- BA 角色与 SKILL 增加硬规则；触发词排除项明确“仅指没有 BA 角色的单 Agent”；
+- 版本 2.7.0。
+
 ## [2.6.0] - 2026-12-02
 
 ### 新增 Lint Profiles
