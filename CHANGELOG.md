@@ -2,6 +2,14 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。
 
+## [2.7.1] - 2026-12-03
+
+### 修复合并版 single 文档残留
+
+- 合并版 references/single/workflow.md 删除“同一个 agent 可以切换角色”的旧说法；
+- 与旧 single 0.7.0 的“实现类必须 spawn”保持一致；
+- 版本 2.7.1。
+
 ## [2.7.0] - 2026-12-03
 
 ### 修复：BA 又自己实现、不 spawn
