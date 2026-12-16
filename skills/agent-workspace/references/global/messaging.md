@@ -41,7 +41,7 @@ AW_SESSION_ID=<子会话 id>
 效果：
 
 - `aw.py msg` / `watch` / `claim` / `agent` 直接拒绝，返回 `SUBAGENT_NO_*`；
-- OMP `aw-bus` extension 只接收 `data.agent == AW_AGENT_ID` 的通知，并按 role / session map 过滤；
+- OMP `aw-wake` extension 统一处理 MCP 通知与 wake 文件，只接收 `data.agent == AW_AGENT_ID`，并按 role / session map 过滤；
 - 子 Agent 的结果通过任务返回值交回父 BA，不通过 bus。
 
 父 BA 只允许一个 **authoritative session** 收消息：`.aw/sessions/<agent>.map.json` 的 `session_id` 必须等于当前 `AW_SESSION_ID` / `PI_SESSION_ID`；不一致的会话不会 steer。

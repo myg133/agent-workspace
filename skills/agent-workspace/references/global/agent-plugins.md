@@ -6,7 +6,7 @@ watcher 只写 wake 文件；**把“有新消息”变成“模型起一轮”*
 
 | 客户端 | 插件 | 机制 |
 |--------|------|------|
-| omp / pi | `agents/pi/agent/extension/aw-bus.ts` | 监听 MCP `notifications/message`，转成一次用户消息 |
+| omp / pi | `agents/omp/aw-wake.ts` | 统一插件：MCP notification + wake 文件，按消息 id 去重 |
 | DSH | `agents/dsh/aw-wake/` | 轮询 `.aw/wake/<agent>.json`，调用 `agent.followup()` |
 
 两者都**只负责叫醒**，不回复、不 ack、不改认领。
@@ -27,25 +27,47 @@ watcher 只写 wake 文件；**把“有新消息”变成“模型起一轮”*
 3. omp / pi 还需要配置 MCP `aw`（见 `references/global/mcp.md`）。
 4. DSH 的仓库由会话 cwd 自动发现（向上最多 6 层找 `.aw/`）；`repoRoot` / `repoRoots` 可选，只用于限定范围，不是必填。
 
-## 2. omp / pi
+## 2. omp / pi（统一 aw-wake）
+
+workspace 和 single 共用一个插件：
+
+~~~text
+agents/omp/aw-wake.ts
+~~~
+
+它同时处理两种来源：
+
+- MCP `notifications/message`（workspace 实时路径）；
+- `.aw/wake/<agent>.json`（watcher / single 路径）。
+
+同一消息 id 只 steer 一次；不再需要同时安装 `aw-bus.ts` 和 `aw-single-wake.ts`。
 
 ### 2.1 安装
 
-把本仓库的 `agents/pi/agent/extension/aw-bus.ts` 复制到 omp 扩展目录：
+只复制这一个文件：
 
 **Windows**
 
-```powershell
+~~~powershell
 New-Item -ItemType Directory "$env:USERPROFILE\.omp\agent\extensions" -Force
-Copy-Item agents\pi\agent\extension\aw-bus.ts "$env:USERPROFILE\.omp\agent\extensions\aw-bus.ts"
-```
+Copy-Item agents\omp\aw-wake.ts "$env:USERPROFILE\.omp\agent\extensions\aw-wake.ts"
+~~~
 
 **macOS / Linux**
 
-```bash
+~~~bash
 mkdir -p ~/.omp/agent/extensions
-cp agents/pi/agent/extension/aw-bus.ts ~/.omp/agent/extensions/aw-bus.ts
-```
+cp agents/omp/aw-wake.ts ~/.omp/agent/extensions/aw-wake.ts
+~~~
+
+如果目录里还有旧的：
+
+~~~text
+aw-bus.ts
+aw-single-wake.ts
+~~~
+
+先移走或备份，避免两个插件同时 steer。
 
 重启 omp。
 
@@ -53,40 +75,41 @@ cp agents/pi/agent/extension/aw-bus.ts ~/.omp/agent/extensions/aw-bus.ts
 
 默认：
 
-- Windows：`%USERPROFILE%\.omp\logs\aw-bus-bridge.log`
-- macOS / Linux：`~/.omp/logs/aw-bus-bridge.log`
+- Windows：`%USERPROFILE%\.omp\logs\aw-wake.log`
+- macOS / Linux：`~/.omp/logs/aw-wake.log`
 
-可用环境变量 `AW_BUS_LOG` 改路径。
+可用 `AW_WAKE_LOG` 改路径；兼容旧 env：`AW_BUS_LOG` / `AW_OMP_WAKE_LOG`。
 
 ### 2.3 验证
 
-```powershell
-Get-Content "$env:USERPROFILE\.omp\logs\aw-bus-bridge.log" -Tail 20
-```
+~~~powershell
+Get-Content "$env:USERPROFILE\.omp\logs\aw-wake.log" -Tail 20
+~~~
 
 应看到：
 
-```text
-... bridge loaded pid=...
-... recv {"id":"...","from":"...","type":"question",...}
-... steer <id>
-```
+~~~text
+loaded agent=... root=... mode=single|workspace
+recv source=mcp|wake id=...
+steer ...
+~~~
 
 然后从另一个 agent 发消息：
 
-```powershell
-AW_AGENT_ID=pcA-ba-1 aw.py msg send --to pcA-ba-2 --type question --body "ping"
-```
+~~~powershell
+aw.py msg send --to <agent> --type question --body "ping"
+~~~
 
-pcA-ba-2 的 omp 会话应被插入一条 `[bus ...]` 用户消息。
+omp 会话应出现一条 `[local]` 或 `[bus]` 用户消息。
 
 ### 2.4 注意
 
-- omp 的 MCP 配置里必须有 `AW_AGENT_ID`，或至少第一次 `tools/call` 带 `agent_id`；
-  通知线程只绑定一次身份；
-- 共享 `.mcp.json` 不要写死具体 agent 名字；
-- 如果日志只有 `bridge loaded` 没有 `recv`，检查 MCP 是否发出了
-  `notifications/message`（`aw_mcp.py` 默认开启）。
+- 一个 agent 只装一个唤醒插件；
+- 插件同时监听 MCP 通知与 wake 文件，按 id 去重；
+- `AW_SUBAGENT=1` / `AW_NO_MSG=1` / role 不是 ba 或 planner / session map 不一致时禁用；
+- single 模式额外检查本机 owner pid；
+- 如果日志只有 `loaded` 没有 `recv`，先查消息是否真的进入 `.aw/inbox` 和 `.aw/wake`；
+- 旧插件 `aw-bus.ts` / `aw-single-wake.ts` 不再安装。
 
 ## 3. DSH
 

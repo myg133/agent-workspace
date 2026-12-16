@@ -2,6 +2,15 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。
 
+## [2.9.0] - 2026-12-16
+
+### 归一化 OMP 唤醒插件
+
+- 新增统一 `agents/omp/aw-wake.ts`：MCP notification + .aw/wake 文件双来源，按消息 id 去重；
+- workspace / single 共用同一插件，保留角色、subagent、session map、single owner 过滤；
+- 旧 `aw-bus.ts` / `aw-single-wake.ts` 退役；日志统一 `aw-wake.log`；
+- 更新 OMP/消息文档；版本 2.9.0。
+
 ## [2.8.0] - 2026-12-03
 
 ### Rust 构建要求：sccache + cargo-sweep

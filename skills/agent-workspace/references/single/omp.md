@@ -1,6 +1,6 @@
 # omp 唤醒插件
 
-单机版不通过 MCP notification 唤醒，而是读本地 wake 文件：
+统一插件同时读本地 wake 文件，并接收 workspace 的 MCP notification：
 
 ```text
 <local-root>/.aw/wake/<agent>.json
@@ -11,20 +11,20 @@
 
 ## 1. 安装
 
-把 `agents/omp/aw-single-wake.ts` 复制到 omp 扩展目录：
+把 `agents/omp/aw-wake.ts` 复制到 omp 扩展目录：
 
 **Windows**
 
 ```powershell
 New-Item -ItemType Directory "$env:USERPROFILE\.omp\agent\extensions" -Force
-Copy-Item agents\omp\aw-single-wake.ts "$env:USERPROFILE\.omp\agent\extensions\aw-single-wake.ts"
+Copy-Item agents\omp\aw-wake.ts "$env:USERPROFILE\.omp\agent\extensions\aw-wake.ts"
 ```
 
 **macOS / Linux**
 
 ```bash
 mkdir -p ~/.omp/agent/extensions
-cp agents/omp/aw-single-wake.ts ~/.omp/agent/extensions/aw-single-wake.ts
+cp agents/omp/aw-wake.ts ~/.omp/agent/extensions/aw-wake.ts
 ```
 
 重启 omp。
@@ -118,11 +118,11 @@ AW_SESSION_ID=<子会话 id>
 默认：
 
 ```text
-%USERPROFILE%\.omp\logs\aw-single-wake.log
-~/.omp/logs/aw-single-wake.log
+%USERPROFILE%\.omp\logs\aw-wake.log
+~/.omp/logs/aw-wake.log
 ```
 
-可用 `AW_OMP_WAKE_LOG` 覆盖。
+可用 `AW_WAKE_LOG` 覆盖；兼容旧 `AW_OMP_WAKE_LOG`。
 
 应看到：
 
@@ -136,7 +136,7 @@ steer <n>
 
 ```bash
 aw.py msg send --to ba-1 --type question --body "wake test"
-Get-Content "$env:USERPROFILE\.omp\logs\aw-single-wake.log" -Tail 20
+Get-Content "$env:USERPROFILE\.omp\logs\aw-wake.log" -Tail 20
 aw.py presence
 ```
 
