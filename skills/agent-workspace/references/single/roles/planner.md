@@ -1,5 +1,8 @@
 # Planner（可选）
 
+> single 变体：通用契约以 `references/roles/planner.md` 为准，本文只写 single 模式的差异。
+
+
 > 层级：独立会话（可选）｜只写 docs 的规划文件｜不领 claim、不写 status、不写代码。
 > 非代码交付按 [delivery.md](../../global/delivery.md) 的四段式。
 

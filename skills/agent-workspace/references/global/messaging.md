@@ -44,6 +44,22 @@ AW_SESSION_ID=<子会话 id>
 - OMP `aw-wake` extension 统一处理 MCP 通知与 wake 文件，只接收 `data.agent == AW_AGENT_ID`，并按 role / session map 过滤；
 - 子 Agent 的结果通过任务返回值交回父 BA，不通过 bus。
 
+**没有这些环境变量时**（omp 的 `task` 子 agent 与父会话同进程，env 无法按会话隔离），
+工具改用会话形状判定：
+
+```text
+<sessions>/<project>/<ts>_<主会话>.jsonl              → 主会话
+<sessions>/<project>/<ts>_<主会话>.jsonl/<Name>.jsonl → 子 agent
+```
+
+`PI_SESSION_FILE` 落在 `*.jsonl` 目录下即视为子会话，同样触发 `SUBAGENT_NO_*`；
+子会话也不再改写 `sessions/<agent>.json` 与会话映射（否则会把权威 session 改成
+子会话，唤醒插件随之判定 session 不一致而自禁）。
+
+MCP 侧无法判定：`aw_mcp.py` 由 harness 的 daemon 拉起，进程 env 固定为启动时那个
+agent，拿不到调用方会话 id。子 Agent 不碰 `msg` MCP 工具仍靠协议约束
+（`AW_FROM_MCP=1` 至少阻断了会话映射写入）。
+
 父 BA 只允许一个 **authoritative session** 收消息：`.aw/sessions/<agent>.map.json` 的 `session_id` 必须等于当前 `AW_SESSION_ID` / `PI_SESSION_ID`；不一致的会话不会 steer。
 
 ## 0.2 BA 接用户任务先报备

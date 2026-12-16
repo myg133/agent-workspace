@@ -115,6 +115,27 @@ class WorkspaceCase(unittest.TestCase):
             self.assertNotEqual(out.returncode, 0, args)
             self.assertIn("SUBAGENT_NO_", out.stderr, args)
 
+    def test_subagent_session_shape_blocks_and_keeps_slot(self):
+        # omp 的 task 子 agent 与父会话同进程，env 不带 AW_SUBAGENT；
+        # 只有 PI_SESSION_FILE 落在「父会话文件」同名目录下能区分。
+        shape = {"PI_SESSION_FILE": str(self.repo / "2026-01-01T00-00-00Z_sess.jsonl" / "Child.jsonl")}
+        out = run(["msg", "watch", "--once"], self.repo, extra_env=shape)
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("SUBAGENT_NO_", out.stderr)
+
+        # 主会话形状（文件直接放在项目会话目录下）不触发
+        main = run(["msg", "inbox"], self.repo,
+                   extra_env={"PI_SESSION_FILE": str(self.repo / "sess.jsonl")})
+        self.assertEqual(main.returncode, 0, main.stderr)
+
+        # 子会话不得改写槽位的会话记录
+        run(["agent", "whoami"], self.repo)
+        path = self.repo / ".aw" / "sessions" / "ba-test.json"
+        before = json.loads(path.read_text(encoding="utf-8"))["session_id"]
+        run(["doctor"], self.repo, extra_env=shape)
+        after = json.loads(path.read_text(encoding="utf-8"))["session_id"]
+        self.assertEqual(before, after)
+
     def test_repo_option_selects_other_workspace(self):
         other = self.tmp / "other"
         run(["init", str(other), "--name", "Other"], self.tmp)

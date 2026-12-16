@@ -42,6 +42,12 @@ agents/omp/aw-wake.ts
 
 同一消息 id 只 steer 一次；不再需要同时安装 `aw-bus.ts` 和 `aw-single-wake.ts`。
 
+**只有主会话持有唤醒权。** omp 会为同一个进程里的每个子 agent 会话重新执行插件工厂，
+`AW_AGENT_ID` 原样继承；如果子会话的实例接管了轮询，它会用共享的 seen 文件把消息标成已读，
+再把 steer 打进随后被销毁的子会话，主会话永远收不到唤醒（omp 日志表现为
+`agent.continue skipped … reason="session-unavailable"`）。所以插件在 `session_start`
+里看 `ctx.agent.kind`：`sub` 直接不安装，`main` 才接管定时器与 MCP 通知。
+
 ### 2.1 安装
 
 只复制这一个文件：
@@ -69,7 +75,8 @@ aw-single-wake.ts
 
 先移走或备份，避免两个插件同时 steer。
 
-重启 omp。
+omp 没有扩展目录的 watchdog：改完 `aw-wake.ts` 后必须重启会话，或在会话里用
+`/extensions`（Ctrl+R）重载，否则进程里跑的仍是旧模块（日志无 `session=` 字段即是旧版）。
 
 ### 2.2 日志
 
@@ -89,10 +96,13 @@ Get-Content "$env:USERPROFILE\.omp\logs\aw-wake.log" -Tail 20
 应看到：
 
 ~~~text
-loaded agent=... root=... mode=single|workspace
-recv source=mcp|wake id=...
+loaded agent=... root=... mode=single|workspace session=<主会话 id>
+skip not-main agent=... kind=sub name=<子 agent>
+recv source=mcp|wake id=... session=<主会话 id>
 steer ...
 ~~~
+
+`skip not-main` 是正常日志：那是子 agent 会话，不拿唤醒权。
 
 然后从另一个 agent 发消息：
 
@@ -107,6 +117,8 @@ omp 会话应出现一条 `[local]` 或 `[bus]` 用户消息。
 - 一个 agent 只装一个唤醒插件；
 - 插件同时监听 MCP 通知与 wake 文件，按 id 去重；
 - `AW_SUBAGENT=1` / `AW_NO_MSG=1` / role 不是 ba 或 planner / session map 不一致时禁用；
+- omp 的 `task` 子 agent 与父会话同进程，env 不会带 `AW_SUBAGENT`：插件改用 `ctx.agent.kind === "sub"`，
+  CLI 侧改用 `PI_SESSION_FILE` 是否落在 `*.jsonl` 目录下判定（见 `references/global/messaging.md`）；
 - single 模式额外检查本机 owner pid；
 - 如果日志只有 `loaded` 没有 `recv`，先查消息是否真的进入 `.aw/inbox` 和 `.aw/wake`；
 - 旧插件 `aw-bus.ts` / `aw-single-wake.ts` 不再安装。

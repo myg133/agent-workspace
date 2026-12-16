@@ -1,5 +1,8 @@
 # BA（主 Agent）
 
+> single 变体：通用契约以 `references/roles/ba.md` 为准，本文只写 single 模式的差异。
+
+
 > 层级：主会话 / 独立会话｜docs 的唯一写者｜持有 claim｜派 Dev / QA。
 > 非代码交付按 [delivery.md](../../global/delivery.md) 的四段式。
 

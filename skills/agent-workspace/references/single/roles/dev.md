@@ -1,5 +1,8 @@
 # Dev（无状态执行者）
 
+> single 变体：通用契约以 `references/roles/dev.md` 为准，本文只写 single 模式的差异。
+
+
 > 层级：独立执行会话（推荐子 Agent，不强制）｜一次任务一个进程｜handoff 后退出。
 
 ## 1. 定位

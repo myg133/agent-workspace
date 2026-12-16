@@ -3,7 +3,7 @@ name: agent-workspace
 description: 多 Agent（multi-agent）协作工作区规范（workspace / single 双模式；Git worktree、claim、handoff、WIP=1、MCP、bus、MQTT）。用于初始化/迁移 code/BA/Deploy 平铺 worktree，管理 develop/feature/REQ/release/hotfix 分支与 demand/deploy/bus 线，按 Planner/BA/Guide/Dev/QA/Deploy/Explore/Notifier 分工，执行 WIP=1 认领、队列、handoff/resume、状态/REQ 编号、消息、wake、worktree 回收、发布/回滚。single 用于不改代码布局、独立 docs 仓库 + 本地 .aw 的双仓项目。用户提到多 Agent、多需求并行、worktree、认领、交接、分支污染、工作区迁移、发布/回滚时使用；普通单 Agent 自己编码（没有 BA/Planner 角色）、一次性脚本、纯 review 不适用。
 metadata:
   short-description: 多 Agent 协作工作区（workspace/single）
-  version: 2.9.0
+  version: 2.9.1
 ---
 
 # Agent Workspace
@@ -111,7 +111,7 @@ Planner（可选） / BA / Dev / QA
 - [Explore](references/roles/explore.md)
 - [Notifier](references/roles/notifier.md)
 
-single 的模式差异命令见 `references/single/roles/`。
+single 的角色差异见 [`references/single/roles/`](references/single/roles/ba.md)（只写差异，通用契约仍以 `references/roles/` 为准）；命令差异见 `references/single/`。
 
 ## 3. Workspace 模式
 

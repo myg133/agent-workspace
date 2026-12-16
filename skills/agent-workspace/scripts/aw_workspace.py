@@ -24,7 +24,19 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from aw_comments import check as check_comments, report as report_comments
+import aw_core
+from aw_core import (
+    FileLock,
+    init_console as _init_console,
+    load_paho as _load_paho,
+    mqtt_client as _mqtt_client,
+    mqtt_config as _mqtt_config,
+    mqtt_topic as _mqtt_topic,
+    normalize_remote as _normalize_remote,
+    now as _now,
+    read_json,
+    write_json,
+)
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 TEMPLATE_DIR = SKILL_DIR / "assets" / "templates"
@@ -38,8 +50,7 @@ _REPO_OVERRIDE: Path | None = None
 OK, WARN, FAIL = "OK  ", "WARN", "FAIL"
 
 
-class GitError(RuntimeError):
-    pass
+GitError = aw_core.AwError
 
 
 class IdentityError(GitError):
@@ -47,42 +58,20 @@ class IdentityError(GitError):
 
 
 def _is_subagent() -> bool:
-    value = (os.environ.get("AW_SUBAGENT") or os.environ.get("AW_NO_MSG") or "").strip().lower()
-    return value in ("1", "true", "yes", "on")
+    return aw_core.is_subagent()
 
 
 def _reject_subagent(action: str) -> None:
-    if _is_subagent():
-        raise GitError(
-            "SUBAGENT_NO_%s: 子 Agent 不接消息、不 watch、不 claim；"
-            "只执行任务卡，结果交回父会话" % action.upper()
-        )
+    aw_core.reject_subagent(action, GitError)
 
 
 def _win_no_window() -> dict:
-    """Windows 下避免每次 git/python 子进程弹控制台窗口。"""
-    if os.name != "nt":
-        return {}
-    return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)}
+    return aw_core.win_no_window()
 
 
 def git(*args: str, cwd: Path | str | None = None, check: bool = True,
         timeout: float | None = None) -> subprocess.CompletedProcess:
-    # core.quotepath=false：中文/空格文件名按原样输出，避免 "\346\226\207" 这类转义
-    cmd = ["git", "-c", "core.quotepath=false", *args]
-    try:
-        proc = subprocess.run(
-            cmd, cwd=str(cwd) if cwd else None, timeout=timeout,
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
-            **_win_no_window(),
-        )
-    except subprocess.TimeoutExpired:
-        raise GitError("git %s 超时（%ss）" % (" ".join(args), timeout))
-    if check and proc.returncode != 0:
-        raise GitError(
-            "git %s 失败 (code %s)\n%s" % (" ".join(args), proc.returncode, proc.stderr.strip())
-        )
-    return proc
+    return aw_core.git(*args, cwd=cwd, check=check, timeout=timeout, error_cls=GitError)
 
 
 def git_out(*args: str, cwd: Path | str | None = None) -> str:
@@ -838,79 +827,6 @@ def aw_init(root: Path) -> None:
         write_text(queue, "[]\n")
 
 
-def read_json(path: Path, default):
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return default
-
-
-def write_json(path: Path, data) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    # 唯一临时名：并发写同一文件时不会互相踩（Windows 上固定 .tmp 会 WinError 32）
-    tmp = path.with_name("%s.%d.%s.tmp" % (path.name, os.getpid(), secrets.token_hex(2)))
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8", newline="\n")
-    # Windows 上目标文件被其他进程打开时 os.replace 会报 PermissionError（WinError 5/32），
-    # 读方关闭后即可替换；短暂重试，避免 watcher 因一次共享冲突退出。
-    for attempt in range(20):
-        try:
-            os.replace(tmp, path)
-            return
-        except PermissionError:
-            if os.name != "nt" or attempt == 19:
-                tmp.unlink(missing_ok=True)
-                raise
-            time.sleep(0.05 * (attempt + 1))
-
-
-class FileLock:
-    """跨进程排他锁：Windows 用 msvcrt，POSIX 用 fcntl，进程退出自动释放。"""
-
-    def __init__(self, path: Path, timeout: float = 10.0):
-        self.path = path
-        self.timeout = timeout
-        self.fd: int | None = None
-
-    def __enter__(self) -> "FileLock":
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.fd = os.open(str(self.path), os.O_RDWR | os.O_CREAT, 0o644)
-        deadline = time.time() + self.timeout
-        while True:
-            try:
-                if os.name == "nt":
-                    import msvcrt
-
-                    msvcrt.locking(self.fd, msvcrt.LK_NBLCK, 1)
-                else:
-                    import fcntl
-
-                    fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                return self
-            except OSError:
-                if time.time() > deadline:
-                    os.close(self.fd)
-                    self.fd = None
-                    raise TimeoutError("等待锁超时: %s" % self.path)
-                time.sleep(0.05)
-
-    def __exit__(self, *exc) -> None:
-        if self.fd is None:
-            return
-        try:
-            if os.name == "nt":
-                import msvcrt
-
-                os.lseek(self.fd, 0, os.SEEK_SET)
-                msvcrt.locking(self.fd, msvcrt.LK_UNLCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(self.fd, fcntl.LOCK_UN)
-        finally:
-            os.close(self.fd)
-            self.fd = None
-
-
 def pid_alive(pid: int) -> bool:
     if pid <= 0:
         return False
@@ -933,10 +849,6 @@ def pid_alive(pid: int) -> bool:
         return True
     except OSError:
         return False
-
-
-def _now() -> str:
-    return _dt.datetime.now().astimezone().isoformat(timespec="seconds")
 
 
 SESSION_TTL_SECONDS = 1800
@@ -996,8 +908,7 @@ BY_SESSION_TTL_DAYS = 7
 
 
 def _by_session_path(root: Path, session_id: str) -> Path:
-    key = hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:16]
-    return aw_path(root, "sessions", "by-session", "%s.json" % key)
+    return aw_core.session_index_path(root, session_id)
 
 
 def _gc_by_session(root: Path) -> None:
@@ -1355,6 +1266,15 @@ def resolve_identity(root: Path, role: str = "ba", rebind: bool = False) -> dict
     resolved_by = (os.environ.get("AW_AGENT_RESOLVED_BY") or "").strip()
     if resolved_by:
         record["resolved_by"] = resolved_by
+    if _is_subagent():
+        # 子 agent 的工具调用也走这个进程环境：不覆盖槽位的会话记录与权威映射，
+        # 否则会把 session_id 改成子会话（随后唤醒插件判定 session 不一致而自禁）。
+        record["subagent"] = True
+        old_session = (old.get("session_id") or "").strip()
+        if old_session:
+            record["session_id"] = old_session
+            record["session_source"] = old.get("session_source") or record["session_source"]
+        return record
     session_written = True
     try:
         write_json(path, record)
@@ -2791,66 +2711,8 @@ def _transport_repo_root(root: Path) -> Path:
     return code if (code / ".git").exists() else root
 
 
-def _normalize_remote(url: str) -> str:
-    """把 git remote 归一成 host/owner/repo；本地路径返回空。"""
-    text = (url or "").strip()
-    if not text or text.startswith("file://") or text.startswith("/") or re.match(r"^[A-Za-z]:[\\/]", text):
-        return ""
-    scheme = ""
-    port = None
-    path = ""
-    if "://" in text:
-        try:
-            parsed = urlparse(text)
-        except ValueError:
-            return ""
-        scheme = (parsed.scheme or "").lower()
-        host = (parsed.hostname or "").lower()
-        try:
-            port = parsed.port
-        except ValueError:
-            port = None
-        path = parsed.path or ""
-    else:
-        match = re.match(r"^(?:[^@/]+@)?([^:/]+):(.+)$", text)
-        if not match:
-            return ""
-        host = match.group(1).lower()
-        path = match.group(2)
-    if port and not (scheme == "https" and port == 443) and not (scheme == "http" and port == 80) \
-            and not (scheme in ("ssh", "git+ssh") and port == 22):
-        host = "%s:%d" % (host, port)
-    path = path.strip("/")
-    if path.endswith(".git"):
-        path = path[:-4]
-    if not host or not path:
-        return ""
-    return host + "/" + path
-
-
 def _project_identity(repo_root: Path) -> dict:
-    remotes = git("remote", cwd=repo_root, check=False).stdout.split()
-    name = "origin" if "origin" in remotes else (remotes[0] if remotes else "")
-    if name:
-        url = git("remote", "get-url", name, cwd=repo_root, check=False).stdout.strip()
-        alias = _normalize_remote(url)
-        if alias:
-            return {
-                "project_id": "p-" + hashlib.sha256(alias.encode("utf-8")).hexdigest()[:12],
-                "project_alias": alias,
-                "project_source": "git:%s" % name,
-            }
-    roots = git("rev-list", "--max-parents=0", "HEAD", cwd=repo_root, check=False)
-    shas = [x.strip() for x in roots.stdout.splitlines() if x.strip()]
-    if not shas:
-        raise GitError("无法从 remote 或根 commit 推导 project_id: %s" % repo_root)
-    root_sha = sorted(shas)[0]
-    alias = "root:" + root_sha
-    return {
-        "project_id": "p-" + hashlib.sha256(alias.encode("utf-8")).hexdigest()[:12],
-        "project_alias": alias,
-        "project_source": "git:root-commit",
-    }
+    return aw_core.project_identity(repo_root, GitError)
 
 
 def _transport_cfg(root: Path) -> dict:
@@ -2877,50 +2739,6 @@ def _project_ok(root: Path, cfg: dict) -> bool:
 
 
 # ---- MQTT（可选，paho 从 skill/vendor 加载）
-
-def _mqtt_config(cfg: dict) -> dict | None:
-    mqtt = cfg.get("mqtt") if isinstance(cfg.get("mqtt"), dict) else {}
-    if not mqtt.get("enabled") or not str(mqtt.get("host") or "").strip():
-        return None
-    return mqtt
-
-
-def _load_paho():
-    vendor = SKILL_DIR / "vendor"
-    if vendor.is_dir() and str(vendor) not in sys.path:
-        sys.path.insert(0, str(vendor))
-    import paho.mqtt.client as mqtt
-    return mqtt
-
-
-def _mqtt_topic(cfg: dict, agent: str, suffix: str) -> str:
-    mqtt = cfg.get("mqtt") or {}
-    prefix = str(mqtt.get("topic_prefix") or "aw/v1").strip("/")
-    project = str(cfg.get("project_id") or "")
-    return "%s/%s/agent/%s/%s" % (prefix, project, agent, suffix)
-
-
-def _mqtt_client(cfg: dict, suffix: str):
-    mqtt = _load_paho()
-    m = cfg.get("mqtt") or {}
-    client_id = str(m.get("client_id") or "").strip()
-    if not client_id:
-        client_id = "aw-%s-%s-%s-%d-%s" % (
-            str(cfg.get("project_id") or "local"), socket.gethostname(),
-            suffix, os.getpid(), secrets.token_hex(2))
-    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=client_id)
-    username = str(m.get("username") or "").strip()
-    password = os.environ.get(str(m.get("password_env") or "AW_MQTT_PASSWORD"), "")
-    if username:
-        client.username_pw_set(username, password or None)
-    if m.get("tls", False):
-        ca = str(m.get("ca_file") or "").strip()
-        if ca:
-            client.tls_set(ca_certs=ca)
-        else:
-            client.tls_set()
-    return client
-
 
 def _mqtt_connect(cfg: dict, suffix: str = "client"):
     m = cfg.get("mqtt") or {}
@@ -4437,43 +4255,12 @@ def _ensure_watch(root: Path, args) -> int:
 
 
 def cmd_lint(args) -> int:
-    root = repo_root().resolve()
-    base = Path.cwd().resolve()
-    try:
-        base.relative_to(root)
-    except ValueError:
-        base = root
-    if getattr(args, "staged", False):
-        proc = git("rev-parse", "--show-toplevel", cwd=Path.cwd(), check=False)
-        if proc.returncode == 0 and proc.stdout.strip():
-            candidate = Path(proc.stdout.strip()).resolve()
-            try:
-                candidate.relative_to(root)
-                base = candidate
-            except ValueError:
-                base = root
-    findings, skipped, errors = check_comments(
-        root, staged=getattr(args, "staged", False),
-        paths=getattr(args, "paths", None) or None, git_root=base)
-    return report_comments(findings, skipped, errors, getattr(args, "json", False))
+    root = repo_root()
+    return aw_core.cmd_lint(root, args, root)
 
 
 def cmd_path(args) -> int:
-    root = repo_root()
-    target = Path(args.path).expanduser()
-    if not target.is_absolute():
-        target = (Path.cwd() / target)
-    target = target.resolve()
-    try:
-        rel = target.relative_to(root.resolve())
-    except ValueError:
-        print("DENIED outside repo: %s" % target, file=sys.stderr)
-        return 1
-    if ".git" in rel.parts:
-        print("DENIED .git path: %s" % rel, file=sys.stderr)
-        return 1
-    print("ALLOWED %s" % (rel.as_posix() if str(rel) != "." else "."))
-    return 0
+    return aw_core.cmd_path(repo_root(), args.path, "repo")
 
 
 def cmd_watch(args) -> int:
@@ -5542,24 +5329,6 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _init_console() -> None:
-    """让 Windows 控制台按 UTF-8 输出中文（cmd.exe 默认 cp936 会乱码）。"""
-    if os.name == "nt":
-        try:
-            import ctypes
-
-            kernel32 = ctypes.windll.kernel32
-            kernel32.SetConsoleOutputCP(65001)
-            kernel32.SetConsoleCP(65001)
-        except Exception:
-            pass
-    for stream in (sys.stdout, sys.stderr):
-        try:
-            stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
-        except Exception:
-            pass
-
-
 def main(argv: list[str] | None = None) -> int:
     global _REPO_OVERRIDE
     _init_console()
@@ -5605,7 +5374,7 @@ def main(argv: list[str] | None = None) -> int:
         print(str(exc), file=sys.stderr)
         return 2
     except TimeoutError as exc:
-        print("等待锁超时: %s" % exc, file=sys.stderr)
+        print(str(exc), file=sys.stderr)
         return 1
     except GitError as exc:
         print("错误: %s" % exc, file=sys.stderr)

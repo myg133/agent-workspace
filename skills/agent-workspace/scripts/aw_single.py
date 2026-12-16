@@ -23,49 +23,34 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from aw_comments import check as check_comments, report as report_comments
+import aw_core
+from aw_core import (
+    FileLock,
+    REQ_FORMAT_HINT,
+    REQ_RE,
+    STATE_DIR,
+    init_console as _init_console,
+    load_paho as _load_paho,
+    mqtt_client as _mqtt_client,
+    mqtt_config as _mqtt_config,
+    mqtt_topic as _mqtt_topic,
+    normalize_remote as _normalize_remote,
+    now as _now,
+    read_json,
+    write_json,
+)
 
-REQ_RE = re.compile(r"^REQ-[A-Z0-9]+(?:-[A-Z0-9]+)*$")
-REQ_FORMAT_HINT = "REQ 格式应为 REQ-001 / REQ-ONT-C1"
-STATE_DIR = ".aw"
 
-
-class ToolError(RuntimeError):
-    def __init__(self, message: str, code: int = 1):
-        super().__init__(message)
-        self.code = code
+class ToolError(aw_core.AwError):
+    pass
 
 
 def _is_subagent() -> bool:
-    value = (os.environ.get("AW_SUBAGENT") or os.environ.get("AW_NO_MSG") or "").strip().lower()
-    return value in ("1", "true", "yes", "on")
+    return aw_core.is_subagent()
 
 
 def _reject_subagent(action: str) -> None:
-    if _is_subagent():
-        raise ToolError(
-            "SUBAGENT_NO_%s: 子 Agent 不接消息、不 watch、不 claim；"
-            "只执行任务卡，结果交回父会话" % action.upper(), 3
-        )
-
-
-def _now() -> str:
-    return _dt.datetime.now().astimezone().isoformat(timespec="seconds")
-
-
-def _init_console() -> None:
-    if os.name == "nt":
-        try:
-            import ctypes
-            ctypes.windll.kernel32.SetConsoleOutputCP(65001)
-            ctypes.windll.kernel32.SetConsoleCP(65001)
-        except Exception:
-            pass
-    for stream in (sys.stdout, sys.stderr):
-        try:
-            stream.reconfigure(encoding="utf-8", errors="replace")
-        except Exception:
-            pass
+    aw_core.reject_subagent(action, ToolError, 3)
 
 
 def _win_startupinfo():
@@ -86,89 +71,9 @@ def _win_no_window() -> dict:
     }
 
 
-def git(*args: str, cwd: Path | str, check: bool = True,
+def git(*args: str, cwd: Path | str | None = None, check: bool = True,
         timeout: float | None = None) -> subprocess.CompletedProcess:
-    try:
-        proc = subprocess.run(
-            ["git", "-c", "core.quotepath=false", *args],
-            cwd=str(cwd), capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=timeout,
-            **_win_no_window(),
-        )
-    except subprocess.TimeoutExpired:
-        raise ToolError("git %s 超时（%ss）" % (" ".join(args), timeout), 1)
-    if check and proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout or "").strip()
-        raise ToolError("git %s 失败: %s" % (" ".join(args), detail), 1)
-    return proc
-
-
-def read_json(path: Path, default):
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return default
-
-
-def write_json(path: Path, data) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name("%s.%d.%s.tmp" % (path.name, os.getpid(), secrets.token_hex(3)))
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    # Windows 上目标文件被其他进程打开时 os.replace 会报 PermissionError（WinError 5/32），
-    # 读方关闭后即可替换；短暂重试，避免 watch 常驻进程因一次共享冲突退出。
-    for attempt in range(20):
-        try:
-            os.replace(tmp, path)
-            return
-        except PermissionError:
-            if os.name != "nt" or attempt == 19:
-                tmp.unlink(missing_ok=True)
-                raise
-            time.sleep(0.05 * (attempt + 1))
-
-
-class FileLock:
-    """跨进程锁；Windows msvcrt，POSIX fcntl。"""
-
-    def __init__(self, path: Path, timeout: float = 10.0):
-        self.path = path
-        self.timeout = timeout
-        self.fd = None
-
-    def __enter__(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.fd = os.open(str(self.path), os.O_RDWR | os.O_CREAT, 0o644)
-        deadline = time.time() + self.timeout
-        while True:
-            try:
-                if os.name == "nt":
-                    import msvcrt
-                    msvcrt.locking(self.fd, msvcrt.LK_NBLCK, 1)
-                else:
-                    import fcntl
-                    fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                return self
-            except OSError:
-                if time.time() >= deadline:
-                    os.close(self.fd)
-                    self.fd = None
-                    raise ToolError("等待 claim 锁超时: %s" % self.path, 1)
-                time.sleep(0.05)
-
-    def __exit__(self, exc_type, exc, tb):
-        if self.fd is None:
-            return
-        try:
-            if os.name == "nt":
-                import msvcrt
-                os.lseek(self.fd, 0, os.SEEK_SET)
-                msvcrt.locking(self.fd, msvcrt.LK_UNLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(self.fd, fcntl.LOCK_UN)
-        finally:
-            os.close(self.fd)
-            self.fd = None
+    return aw_core.git(*args, cwd=cwd, check=check, timeout=timeout, error_cls=ToolError)
 
 
 def _find_config(args) -> Path:
@@ -229,6 +134,9 @@ def _identity(args) -> dict:
 
 
 def _record_session(root: Path, ident: dict) -> None:
+    if aw_core.is_subagent():
+        # 子 agent 继承父环境（AW_SUBAGENT 不会注入）：不覆盖槽位的会话记录与映射。
+        return
     path = root / STATE_DIR / "sessions" / ("%s.json" % ident["agent_id"])
     old = read_json(path, {})
     sid = ident["session_id"]
@@ -253,8 +161,7 @@ def _record_session(root: Path, ident: dict) -> None:
 
 
 def _by_session_path(root: Path, session_id: str) -> Path:
-    key = hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:16]
-    return root / STATE_DIR / "sessions" / "by-session" / ("%s.json" % key)
+    return aw_core.session_index_path(root, session_id)
 
 
 def _write_session_map(root: Path, record: dict) -> None:
@@ -723,28 +630,7 @@ def _normalize_remote(url: str) -> str:
 def _project_identity(code_root: Path) -> dict:
     if not code_root.is_dir():
         raise ToolError("code_root 不存在: %s" % code_root, 2)
-    remotes = git("remote", cwd=code_root, check=False).stdout.split()
-    name = "origin" if "origin" in remotes else (remotes[0] if remotes else "")
-    if name:
-        url = git("remote", "get-url", name, cwd=code_root, check=False).stdout.strip()
-        alias = _normalize_remote(url)
-        if alias:
-            return {
-                "project_id": "p-" + hashlib.sha256(alias.encode("utf-8")).hexdigest()[:12],
-                "project_alias": alias,
-                "project_source": "git:%s" % name,
-            }
-    roots = git("rev-list", "--max-parents=0", "HEAD", cwd=code_root, check=False)
-    shas = [x.strip() for x in roots.stdout.splitlines() if x.strip()]
-    if not shas:
-        raise ToolError("无法从 remote 或根 commit 推导 project_id: %s" % code_root, 2)
-    root_sha = sorted(shas)[0]
-    alias = "root:" + root_sha
-    return {
-        "project_id": "p-" + hashlib.sha256(alias.encode("utf-8")).hexdigest()[:12],
-        "project_alias": alias,
-        "project_source": "git:root-commit",
-    }
+    return aw_core.project_identity(code_root, ToolError, 2)
 
 
 def cmd_project(args) -> int:
@@ -1300,13 +1186,6 @@ def cmd_bus(args) -> int:
     raise ToolError("未知 bus 操作: %s" % args.action, 2)
 
 
-def _mqtt_config(cfg: dict) -> dict | None:
-    mqtt = cfg.get("mqtt") if isinstance(cfg.get("mqtt"), dict) else {}
-    if not mqtt.get("enabled") or not str(mqtt.get("host") or "").strip():
-        return None
-    return mqtt
-
-
 def _project_ok(cfg: dict) -> bool:
     try:
         info = _project_identity(Path(cfg["code_root"]))
@@ -1315,40 +1194,6 @@ def _project_ok(cfg: dict) -> bool:
     return str(cfg.get("project_id") or "") == info["project_id"]
 
 
-def _load_paho():
-    vendor = Path(__file__).resolve().parent.parent / "vendor"
-    if str(vendor) not in sys.path:
-        sys.path.insert(0, str(vendor))
-    import paho.mqtt.client as mqtt
-    return mqtt
-
-
-def _mqtt_topic(cfg: dict, agent: str, suffix: str) -> str:
-    mqtt = cfg.get("mqtt") or {}
-    prefix = str(mqtt.get("topic_prefix") or "aw/v1").strip("/")
-    project = str(cfg.get("project_id") or "")
-    return "%s/%s/agent/%s/%s" % (prefix, project, agent, suffix)
-
-
-def _mqtt_client(cfg: dict, suffix: str):
-    mqtt = _load_paho()
-    m = cfg.get("mqtt") or {}
-    client_id = str(m.get("client_id") or "").strip()
-    if not client_id:
-        client_id = "aw-%s-%s-%s" % (
-            cfg.get("project_id", ""), socket.gethostname(), suffix)
-    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=client_id)
-    username = str(m.get("username") or "").strip()
-    password = os.environ.get(str(m.get("password_env") or "AW_MQTT_PASSWORD"), "")
-    if username:
-        client.username_pw_set(username, password or None)
-    if m.get("tls", True):
-        ca = str(m.get("ca_file") or "").strip()
-        if ca:
-            client.tls_set(ca_certs=ca)
-        else:
-            client.tls_set()
-    return client
 
 
 def _mqtt_connect(cfg: dict, suffix: str = "client"):
@@ -1773,43 +1618,12 @@ def cmd_hook(args) -> int:
 
 def cmd_lint(args) -> int:
     root, cfg = load_config(args)
-    root = root.resolve()
-    base = Path.cwd().resolve()
-    try:
-        base.relative_to(root)
-    except ValueError:
-        base = root
-    if getattr(args, "staged", False):
-        proc = git("rev-parse", "--show-toplevel", cwd=Path.cwd(), check=False)
-        if proc.returncode == 0 and proc.stdout.strip():
-            candidate = Path(proc.stdout.strip()).resolve()
-            try:
-                candidate.relative_to(root)
-                base = candidate
-            except ValueError:
-                base = Path(cfg["code_root"]).resolve()
-    findings, skipped, errors = check_comments(
-        root, staged=getattr(args, "staged", False),
-        paths=getattr(args, "paths", None) or None, git_root=base)
-    return report_comments(findings, skipped, errors, getattr(args, "json", False))
+    return aw_core.cmd_lint(root, args, Path(cfg["code_root"]))
 
 
 def cmd_path(args) -> int:
     root, _cfg = load_config(args)
-    target = Path(args.path).expanduser()
-    if not target.is_absolute():
-        target = Path.cwd() / target
-    target = target.resolve()
-    try:
-        rel = target.relative_to(root.resolve())
-    except ValueError:
-        print("DENIED outside local-root: %s" % target, file=sys.stderr)
-        return 1
-    if ".git" in rel.parts:
-        print("DENIED .git path: %s" % rel, file=sys.stderr)
-        return 1
-    print("ALLOWED %s" % (rel.as_posix() if str(rel) != "." else "."))
-    return 0
+    return aw_core.cmd_path(root, args.path, "local-root")
 
 
 def cmd_watch(args) -> int:
@@ -2085,6 +1899,9 @@ def main(argv: list[str] | None = None) -> int:
     except ToolError as exc:
         print(str(exc), file=sys.stderr)
         return exc.code
+    except TimeoutError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     except OSError as exc:
         print("系统错误: %s" % exc, file=sys.stderr)
         return 1

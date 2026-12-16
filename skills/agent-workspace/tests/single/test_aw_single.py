@@ -199,7 +199,8 @@ class SingleCase(unittest.TestCase):
         self.assertEqual(out.returncode, 1)
         self.assertIn("app/bad.py:1", out.stdout)
         git(["add", "bad.py"], self.code)
-        staged = run(["lint", "comments", "--staged"], self.tmp)
+        # --staged 必须在 git 仓库里跑（local-root 本身不是仓库）；向上能找到 .aw/config
+        staged = run(["lint", "comments", "--staged"], self.code)
         self.assertEqual(staged.returncode, 1)
         self.assertIn("bad.py:1", staged.stdout)
         installed = run(["hook", "install"], self.tmp)
@@ -224,6 +225,20 @@ class SingleCase(unittest.TestCase):
             out = run(args, self.tmp, env)
             self.assertNotEqual(out.returncode, 0, args)
             self.assertIn("SUBAGENT_NO_", out.stderr, args)
+
+    def test_subagent_session_shape_blocks_messages(self):
+        # omp 子 agent：AW_SUBAGENT 不注入，只靠 PI_SESSION_FILE 形状识别
+        env = dict(self.env)
+        env["PI_SESSION_FILE"] = str(self.tmp / "2026-01-01T00-00-00Z_sess.jsonl" / "Child.jsonl")
+        out = run(["msg", "inbox"], self.tmp, env)
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("SUBAGENT_NO_", out.stderr)
+        # 子会话不写槽位会话记录
+        self.assertFalse((self.tmp / ".aw" / "sessions" / "ba-1.json").exists())
+
+        env["PI_SESSION_FILE"] = str(self.tmp / "sess.jsonl")
+        ok = run(["msg", "inbox"], self.tmp, env)
+        self.assertEqual(ok.returncode, 0, ok.stderr)
 
     def test_handoff_keeps_claim(self):
         self.assertEqual(run(["queue", "add", "REQ-001", "--title", "x"],

@@ -2,6 +2,52 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。
 
+## [2.9.1] - 2026-12-16
+
+### 重构：抽 `aw_core.py`，两个后端共用底层件
+
+- 新增 `scripts/aw_core.py`（345 行）：`AwError`、`FileLock`、控制台、JSON 原子写、
+  `git()`、remote 归一、`project_identity`、`session_index_path`、MQTT 客户端、
+  `cmd_lint` / `cmd_path`；
+- `aw_workspace.py` 5620→5389、`aw_single.py` 2094→1911：删掉各自副本，改走 core；
+  有语义差异的 `claim` / `msg` / `handoff` / `init` 仍留在后端；
+- `cmd_lint` / `cmd_path` 的重复实现收口（此前 workspace 用 `repo_root()`、single 用
+  `config["code_root"]`，已分叉）；`git` 失败信息统一带 exit code 与 stderr；
+
+### 修复：子 agent 会话抢走 OMP 唤醒
+
+- 现象：agent 起过一次 `task` 子 agent 之后，`.aw/wake/<agent>.json` 有新消息也唤不醒主会话；
+  omp 日志是 `agent.continue skipped … reason="session-unavailable"`；
+- 根因：omp 为同进程内的每个子 agent 会话重跑扩展工厂，`AW_AGENT_ID` 原样继承；旧的
+  `aw-wake` 按 agent 单实例，子会话实例 dispose 掉主实例、写共享 seen 文件，再把 steer
+  打进随后销毁的子会话，主会话既收不到也不再被投递；
+- 修复：轮询器改由 `session_start` 安装，`ctx.agent.kind !== "main"` 直接跳过、不碰已有实例；
+  日志新增 `session=` 与 `skip not-main`；
+
+### 修复：子 agent 消费父会话的消息
+
+- 现象：omp 的 `task` 子 agent 与父会话同进程，env 里没有 `AW_SUBAGENT` / `AW_NO_MSG`，
+  `_reject_subagent()` 全程不触发；子 agent 的 `msg inbox` 会推进父 agent 的读游标；
+- 判定：`PI_SESSION_FILE` 落在 `*.jsonl` 目录下（`<主会话>.jsonl/<Name>.jsonl`）即子会话；
+  `AW_SUBAGENT` 仍优先；
+- 修复：`msg` / `watch` / `claim` / `agent`（single 另含 `whoami` / `queue` / `bus` /
+  `handoff` / `resume`）对这些调用返回 `SUBAGENT_NO_*`；子会话不再改写
+  `sessions/<agent>.json` 与权威映射，避免把 session_id 改成子会话后唤醒插件自禁；
+- MCP 侧无解：`aw_mcp.py` 由 harness daemon 拉起，进程 env 固定，拿不到调用方会话；
+  该路径仍靠协议约束，`AW_FROM_MCP=1` 已阻断映射写入；
+
+### 文档与自检
+
+- `references/single/roles/*.md` 标注为 single 变体（通用契约以 `references/roles/` 为准），
+  SKILL.md 指向改为“只写差异”；
+- 新增 `tests/test_docs.py`：plugin.json / SKILL.md / CHANGELOG 版本一致、SKILL.md 引用文件存在、
+  single 变体有标注且都有通用角色；
+- 新增 `tests/test_mcp_cli.py`：每个 MCP tool 拼出的 argv 必须落在真实 CLI 命令面上
+  （校验命令路径与 `--flag`，不假设 MCP 能拿到 agent id）；
+- 修正 single 的 `--staged` 注释检查用例：必须在 git 仓库内跑（`local-root` 本身不是仓库）；
+- 文档：`references/global/agent-plugins.md` 写明“只有主会话持有唤醒权”、omp 不会热重载扩展、
+  子会话判定方式；`references/global/messaging.md` 写明子会话判定与 MCP 限制；版本 2.9.1。
+
 ## [2.9.0] - 2026-12-16
 
 ### 归一化 OMP 唤醒插件

@@ -1,5 +1,8 @@
 # QA（只读验证者）
 
+> single 变体：通用契约以 `references/roles/qa.md` 为准，本文只写 single 模式的差异。
+
+
 > 层级：独立验证会话（推荐子 Agent，不强制）｜只读、只报告、不提交。
 > 代码规范见 [dev-standards.md](../../global/dev-standards.md)。
 

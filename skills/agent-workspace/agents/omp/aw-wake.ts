@@ -1,6 +1,15 @@
 // aw-wake: unified OMP wake extension for workspace and single.
 // Sources: MCP notifications/message from the aw server, plus .aw/wake/<agent>.json.
 // One installed file; dedupe by message id; owner/session/role guards preserved.
+//
+// Only the MAIN session owns wake. omp re-binds extension factories to every
+// subagent session in the same process, with the same inherited AW_AGENT_ID;
+// an instance created for a subagent would take over the poller, mark message
+// ids as seen in the shared .aw/omp-wake-seen file, and steer into the
+// subagent's (transient, later dead) session — every real wake then ends as
+// `agent.continue skipped … session-unavailable` and the main session never
+// wakes. So the poller is installed from `session_start`, where ctx tells the
+// agent kind; subagent loads leave the main instance alone.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -85,127 +94,151 @@ export default function (pi: any) {
     return !(existing && Number(existing.pid) > 0 && Number(existing.pid) !== process.pid && pidAlive(Number(existing.pid)))
   }
 
-  if (!ownsSingle()) {
-    note('wake-disabled not-owner agent=' + AGENT + ' me=' + process.pid)
-    return
-  }
+  let local: { handleMcp: (event: any) => void; dispose: () => void } | undefined
 
-  const seen = new Set<string>()
-  const initial = readJson(seenPath)
-  if (Array.isArray(initial?.ids)) {
-    for (const id of initial.ids) seen.add(String(id))
-  } else if (wakePath) {
-    const current = readJson(wakePath)
-    for (const m of current?.messages || []) if (m?.id) seen.add(String(m.id))
-  }
-
-  function saveSeen() {
-    if (!seenPath) return
-    try {
-      mkdirSync(dirname(seenPath), { recursive: true })
-      writeFileSync(seenPath, JSON.stringify({ ids: [...seen].slice(-2000) }, null, 2))
-    } catch (error) {
-      note('save-seen-error ' + String(error))
+  function createInstance(sessionId: string) {
+    let disposed = false
+    const seen = new Set<string>()
+    const initial = readJson(seenPath)
+    if (Array.isArray(initial?.ids)) {
+      for (const id of initial.ids) seen.add(String(id))
+    } else if (wakePath) {
+      const current = readJson(wakePath)
+      for (const m of current?.messages || []) if (m?.id) seen.add(String(m.id))
     }
-  }
-  saveSeen()
 
-  function writeSession(pid: number) {
-    if (!single || !sessionPath) return
-    try {
-      mkdirSync(dirname(sessionPath), { recursive: true })
-      writeFileSync(sessionPath, JSON.stringify({
-        agent_id: AGENT,
-        role: String(process.env.AW_ROLE || '').trim(),
-        session_id: String(process.env.AW_SESSION_ID || '').trim() || ('proc-' + process.pid),
-        pid: Number(pid || 0),
-        pid_started_at: pid ? new Date(Date.now() - process.uptime() * 1000).toISOString() : '',
-        host: String(process.env.COMPUTERNAME || process.env.HOSTNAME || ''),
-        last_seen: new Date().toISOString(),
-      }, null, 2))
-    } catch (error) {
-      note('session-error ' + String(error))
+    function saveSeen() {
+      if (!seenPath) return
+      try {
+        mkdirSync(dirname(seenPath), { recursive: true })
+        writeFileSync(seenPath, JSON.stringify({ ids: [...seen].slice(-2000) }, null, 2))
+      } catch (error) {
+        note('save-seen-error ' + String(error))
+      }
     }
-  }
-
-  let sessionTimer: any = null
-  if (single) {
-    writeSession(process.pid)
-    sessionTimer = setInterval(() => writeSession(process.pid), 30000)
-    process.on?.('exit', () => writeSession(0))
-  }
-
-  function deliver(raw: any, effectiveRoot: string, source: 'mcp' | 'wake') {
-    const id = String(raw?.id || '')
-    if (!id || !effectiveRoot) return
-    if (sessionMismatch(effectiveRoot)) {
-      note('skip session-mismatch source=' + source + ' agent=' + AGENT)
-      return
-    }
-    if (seen.has(id)) return
-    seen.add(id)
     saveSeen()
-    note('recv source=' + source + ' id=' + id + ' root=' + effectiveRoot)
-    const label = source === 'mcp' ? 'bus' : 'local'
-    const subject = raw?.subject ? ' ' + raw.subject : ''
-    const text = '[' + label + '] 收到 1 条消息（' + AGENT + '）：\n- ' + id + ' ' +
-      (raw?.from || '') + ' ' + (raw?.type || '') + (raw?.expect ? '/' + raw.expect : '') + subject +
-      '\n\n请用 msg inbox 取正文；纯 fyi 可忽略。'
-    try {
-      pi.sendUserMessage(text, { deliverAs: 'steer' })
-      note('steer source=' + source + ' id=' + id)
-    } catch (error) {
-      seen.delete(id)
+
+    function writeSession(pid: number) {
+      if (!single || !sessionPath) return
+      try {
+        mkdirSync(dirname(sessionPath), { recursive: true })
+        writeFileSync(sessionPath, JSON.stringify({
+          agent_id: AGENT,
+          role: String(process.env.AW_ROLE || '').trim(),
+          session_id: sessionId || String(process.env.AW_SESSION_ID || '').trim() || ('proc-' + process.pid),
+          pid: Number(pid || 0),
+          pid_started_at: pid ? new Date(Date.now() - process.uptime() * 1000).toISOString() : '',
+          host: String(process.env.COMPUTERNAME || process.env.HOSTNAME || ''),
+          last_seen: new Date().toISOString(),
+        }, null, 2))
+      } catch (error) {
+        note('session-error ' + String(error))
+      }
+    }
+
+    let sessionTimer: any = null
+    if (single) {
+      writeSession(process.pid)
+      sessionTimer = setInterval(() => writeSession(process.pid), 30000)
+      process.on?.('exit', () => writeSession(0))
+    }
+
+    function deliver(raw: any, effectiveRoot: string, source: 'mcp' | 'wake') {
+      if (disposed) return
+      const id = String(raw?.id || '')
+      if (!id || !effectiveRoot) return
+      if (sessionMismatch(effectiveRoot)) {
+        note('skip session-mismatch source=' + source + ' agent=' + AGENT)
+        return
+      }
+      if (seen.has(id)) return
+      seen.add(id)
       saveSeen()
-      note('steer-error source=' + source + ' id=' + id + ' ' + String(error))
+      note('recv source=' + source + ' id=' + id + ' root=' + effectiveRoot + ' session=' + (sessionId || '-'))
+      const label = source === 'mcp' ? 'bus' : 'local'
+      const subject = raw?.subject ? ' ' + raw.subject : ''
+      const text = '[' + label + '] 收到 1 条消息（' + AGENT + '）：\n- ' + id + ' ' +
+        (raw?.from || '') + ' ' + (raw?.type || '') + (raw?.expect ? '/' + raw.expect : '') + subject +
+        '\n\n请用 msg inbox 取正文；纯 fyi 可忽略。'
+      try {
+        pi.sendUserMessage(text, { deliverAs: 'steer' })
+        note('steer source=' + source + ' id=' + id)
+      } catch (error) {
+        seen.delete(id)
+        saveSeen()
+        note('steer-error source=' + source + ' id=' + id + ' ' + String(error))
+      }
+    }
+
+    function handleMcp(event: any) {
+      try {
+        if (disposed) return
+        if (!event || event.server !== 'aw' || event.method !== 'notifications/message') return
+        const data = (event.params && event.params.data) || {}
+        const recipient = String(data.agent || '').trim()
+        if (recipient && recipient !== 'all' && recipient !== AGENT) return
+        const eventRoot = data.repo ? resolve(String(data.repo)) : root
+        deliver(data, eventRoot, 'mcp')
+      } catch (error) {
+        note('mcp-error ' + String(error))
+      }
+    }
+
+    function tick() {
+      if (disposed || !root) return
+      const data = readJson(wakePath)
+      const messages = Array.isArray(data?.messages) ? data.messages : []
+      for (const m of messages) deliver(m, root, 'wake')
+    }
+
+    const timer = setInterval(tick, POLL_MS)
+    tick()
+
+    return {
+      handleMcp,
+      dispose: () => {
+        disposed = true
+        clearInterval(timer)
+        clearInterval(sessionTimer)
+      },
     }
   }
 
-  function handleMcp(event: any) {
-    try {
-      if (!event || event.server !== 'aw' || event.method !== 'notifications/message') return
-      const data = (event.params && event.params.data) || {}
-      const recipient = String(data.agent || '').trim()
-      if (recipient && recipient !== 'all' && recipient !== AGENT) return
-      const eventRoot = data.repo ? resolve(String(data.repo)) : root
-      deliver(data, eventRoot, 'mcp')
-    } catch (error) {
-      note('mcp-error ' + String(error))
+  function install(sessionId: string) {
+    if (local) {
+      local.dispose()
+      local = undefined
     }
+    const host = globalThis as any
+    const registry: Map<string, any> = host.__awWakeRegistry ??= new Map()
+    const previous = registry.get(AGENT)
+    if (previous?.dispose) previous.dispose()
+    const instance = createInstance(sessionId)
+    local = instance
+    registry.set(AGENT, instance)
+    note('loaded agent=' + AGENT + ' root=' + (root || '-') + ' mode=' + (single ? 'single' : 'workspace') + ' session=' + (sessionId || '-'))
   }
-
-  function tick() {
-    if (!root) return
-    const data = readJson(wakePath)
-    const messages = Array.isArray(data?.messages) ? data.messages : []
-    for (const m of messages) deliver(m, root, 'wake')
-  }
-
-  const host = globalThis as any
-  const registry: Map<string, any> = host.__awWakeRegistry ??= new Map()
-  const previous = registry.get(AGENT)
-  if (previous?.dispose) previous.dispose()
-
-  let disposed = false
-  const timer = setInterval(tick, POLL_MS)
-  const instance = {
-    handleMcp,
-    dispose: () => {
-      disposed = true
-      clearInterval(timer)
-      if (sessionTimer) clearInterval(sessionTimer)
-      registry.delete(AGENT)
-    },
-  }
-  registry.set(AGENT, instance)
 
   if (pi.on) {
+    // Session action methods and ctx.agent are only live from session_start on;
+    // this is also the only place that tells a main session from a subagent one.
+    pi.on('session_start', (_event: any, ctx: any) => {
+      const kind = String(ctx?.agent?.kind || 'main')
+      if (kind !== 'main') {
+        note('skip not-main agent=' + AGENT + ' kind=' + kind + ' name=' + String(ctx?.agent?.name || '-'))
+        return
+      }
+      if (!ownsSingle()) {
+        note('wake-disabled not-owner agent=' + AGENT + ' me=' + process.pid)
+        return
+      }
+      let sessionId = ''
+      try { sessionId = String(ctx?.sessionManager?.getSessionId?.() || '') } catch {}
+      install(sessionId || SESSION)
+    })
     pi.on('mcp_notification', (event: any) => {
-      const current = registry.get(AGENT)
+      const current = local
       if (current?.handleMcp) current.handleMcp(event)
     })
-    pi.on('session_start', () => { if (!disposed) tick() })
   }
-  note('loaded agent=' + AGENT + ' root=' + (root || '-') + ' mode=' + (single ? 'single' : 'workspace'))
-  tick()
 }
