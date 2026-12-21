@@ -2,6 +2,14 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。
 
+## [2.9.2] - 2026-12-21
+
+### 修复：single presence 把 session map 当会话记录
+
+- `_update_presence()` 扫描 `.aw/sessions/*.json` 时跳过 `*.map.json`；
+- 补齐 `tests/single` 用例：map 文件不应出现在 `presence` 输出；
+- 之前该修复只存在于本机全局 skill，仓库落后；现已收口到仓库，版本 2.9.2。
+
 ## [2.9.1] - 2026-12-16
 
 ### 重构：抽 `aw_core.py`，两个后端共用底层件

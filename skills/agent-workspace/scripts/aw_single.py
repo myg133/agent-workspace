@@ -567,6 +567,8 @@ def _update_presence(root: Path) -> None:
     if not folder.is_dir():
         return
     for path in folder.glob("*.json"):
+        if path.name.endswith(".map.json"):
+            continue
         record = read_json(path, None)
         if not isinstance(record, dict) or not record.get("agent_id"):
             continue

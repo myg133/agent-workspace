@@ -419,8 +419,13 @@ class SingleCase(unittest.TestCase):
                 "agent_id": "ba-9", "role": "ba", "session_id": "s-9",
                 "pid": proc.pid, "host": "test", "last_seen": "2026-11-16T00:00:00+00:00",
             }), encoding="utf-8")
+            (sessions / "ba-9.map.json").write_text(json.dumps({
+                "agent_id": "ba-map", "role": "ba", "session_id": "s-map",
+                "pid": proc.pid, "host": "test",
+            }), encoding="utf-8")
             online = run(["presence", "--json"], self.tmp)
             data = json.loads(online.stdout)
+            self.assertEqual([row["agent"] for row in data], ["ba-9"])
             self.assertEqual(data[0]["status"], "online")
         finally:
             proc.terminate()
