@@ -7,6 +7,7 @@
 | 路径 | 内容 |
 |------|------|
 | `demands/REQ-xxx-slug/` | 需求文档、验收标准、状态、测试用例 |
+| `bugs/` | 缺陷台账：`buglist.md` + `BUG-xxx-{slug}/`（QA 维护内容，BA 提交） |
 | `backlog/inbox/` | 未梳理的原始想法 |
 | `backlog/refined/` | 已梳理待排期 |
 | `sprint/` | 迭代计划与回顾 |

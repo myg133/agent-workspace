@@ -75,6 +75,6 @@ rollback_to: v1.2.4
 | 门禁 | 条件 |
 |------|------|
 | 可以切 release | develop 上目标需求全部 `已完成`，CI 绿 |
-| 可以打 tag | release 分支回归通过，无 P0/P1 缺陷 |
+| 可以打 tag | release 分支回归通过，`buglist.md` 无未关闭 P0/P1 |
 | 可以部署 production | tag 存在、QA Post-merge 通过、回滚目标明确 |
 | 可以删 release 分支 | 已合 main 且已回合 develop |

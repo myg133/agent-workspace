@@ -158,6 +158,11 @@ docs 仓库负责：
 ├── acceptance.md
 ├── status.md
 └── test-cases/
+<docs_root>/bugs/
+├── buglist.md
+└── BUG-001-{slug}/
+    ├── bug.md
+    └── evidence/
 ```
 
 写入权：
@@ -166,6 +171,7 @@ docs 仓库负责：
 |------|--------|
 | `demand.md` / `acceptance.md` / `status.md` | BA |
 | `test-cases/` | QA 产出，BA 提交 |
+| `bugs/` | QA 维护内容，BA 提交 |
 | 其他 | 只读 |
 
 `test-cases/` 只放**风险用例**：每个 AC 最多 1 条主路径 + 必要边界；低风险 AC 可标手工验证。

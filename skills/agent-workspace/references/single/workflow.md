@@ -91,8 +91,9 @@ python scripts/aw.py claim adopt REQ-001 --branch feature/REQ-001
 1. 只读 docs + worktree；
 2. 先 related；full 只在 merge 前跑一次；
 3. 审查测试有效性 + 测试套件成本（慢/重复/实现耦合/flaky）；
-4. 报告交 BA；
-5. 不提交、不改状态、不替 Dev 补测试。
+4. 发现 bug 在 `<docs_root>/bugs/` 登记内容（`buglist.md` + `BUG-xxx/`），交 BA 提交；
+5. 报告交 BA；
+6. 不提交、不改状态、不替 Dev 补测试。
 
 ## 4.1 测试克制
 

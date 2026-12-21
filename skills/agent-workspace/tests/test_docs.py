@@ -44,6 +44,17 @@ class DocsCase(unittest.TestCase):
         missing = sorted(r for r in refs if not (SKILL / r).exists())
         self.assertEqual(missing, [], "SKILL.md 引用了不存在的文件")
 
+    def test_bug_registry_docs_and_templates(self):
+        for rel in (
+            "references/global/bugs.md",
+            "assets/templates/buglist.md.tpl",
+            "assets/templates/bug.md.tpl",
+        ):
+            self.assertTrue((SKILL / rel).is_file(), "缺少 %s" % rel)
+        bug = read(SKILL / "assets/templates" / "bug.md.tpl")
+        for field in ("级别", "状态", "关联 REQ", "found_in", "复现", "验证"):
+            self.assertIn(field, bug)
+
     def test_single_role_variants_declared(self):
         root_roles = {p.stem for p in (SKILL / "references" / "roles").glob("*.md")}
         variants = sorted((SKILL / "references" / "single" / "roles").glob("*.md"))

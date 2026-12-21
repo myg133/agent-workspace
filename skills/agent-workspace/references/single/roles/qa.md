@@ -71,11 +71,20 @@ Post-merge 可后续加；首版不强制。
 （明确列出，不默认通过）
 ```
 
+## 4.1 Bug 登记（QA 维护内容，BA 提交）
+
+- 位置：`<docs_root>/bugs/`；`buglist.md` 加一行，详情写 `BUG-xxx-{slug}/bug.md`，证据放 `evidence/`；
+- 模板：`assets/templates/buglist.md.tpl`、`assets/templates/bug.md.tpl`；
+- QA 负责登记、复现证据、建议级别/状态、复验结论；BA 负责落盘到 docs 并提交；QA 不直接 commit；
+- bug 关联 `REQ-xxx`，不要在每个 demand 下复制；
+- 当前 REQ 关联 P0/P1 未关闭时不能给 PASS；合并后发现的标 `escaped`，既有问题标 `pre-existing`；
+- 字段、状态和门禁见 [bugs.md](../../global/bugs.md)。
+
 ## 5. 硬规则
 
 - 不修 bug、不改代码；
 - 先读 [subagent-contract](../../roles/subagent-contract.md)：子 Agent 的公共边界。
-- 不 commit / push / merge；
+- 不 commit / push / merge；bug 内容由 QA 维护，交 BA 提交；
 - 不改 `status.md`；
 - 只报告可复现的问题，附命令输出或 `path:line`；
 - 预存在问题标 `pre-existing`，不算 Dev 的账；

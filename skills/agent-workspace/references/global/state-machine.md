@@ -34,6 +34,7 @@ stateDiagram-v2
 | `demand.md` / `acceptance.md` | 同上 | **BA**（QA 可提交修订建议） | 只能读 |
 | `design-summary.md` | 同上 | **BA**（Dev 提供素材） | 只能读 |
 | `test-cases/*.md` | `BA/demands/REQ-xxx/test-cases/` | **QA 写，BA 提交** | — |
+| `buglist.md` / `BUG-xxx-*/**` | `BA/bugs/` | **QA 维护内容，BA 提交** | 只能读 |
 | `feature-meta/manifest.json` | `feature-REQ-xxx/feature-meta/` | **Dev** | 只能读 |
 | `feature-meta/traceability.md` | 同上 | **Dev** | 只能读 |
 | `feature-meta/verification-report.md` | 同上 | **Dev**（自验） | QA 追加自己的 `qa-report.md` |
@@ -64,6 +65,8 @@ git push origin demand      # 失败 → pull --rebase → 重试（≤3 次）
 |------|------|---------|
 | 可以开工（`已就绪 → 进行中`） | `demand.md` + `acceptance.md` 非空，风险用例已生成（见 `testing.md`） | 退回 `已评审` |
 | 可以送审（`进行中 → 待验证`） | Dev 自验通过，`feature-meta/verification-report.md` 存在 | 留在 `进行中` |
-| 可以开 PR（`待验证 → 已验证`） | QA Pre-merge 报告结论为通过 | 置 `已退回` |
+| 可以开 PR（`待验证 → 已验证`） | QA Pre-merge 报告结论为通过，且本 REQ 无未关闭 P0/P1 bug | 置 `已退回` |
 | 可以合并 | `已验证` + CI 绿 | 阻塞 |
-| 可以上线（`已验证 → 已完成`） | Post-merge e2e 通过 + worktree 已回收 | 阻塞 |
+| 可以上线（`已验证 → 已完成`） | Post-merge e2e 通过 + worktree 已回收 + `buglist.md` 无未关闭 P0/P1 | 阻塞 |
+
+缺陷字段、级别和状态见 [bugs.md](bugs.md)。

@@ -114,6 +114,13 @@ BA 预检：切片目标 / 预期文件 / 预期 diff / AC 子集 / 预算
 
 `status.md` 只有 BA 能写。
 
+## 5.1 缺陷台账
+
+- 位置：`<docs_root>/bugs/`；QA 维护 `buglist.md` 和 `BUG-xxx-{slug}/` 内容，BA 落盘并提交到 docs；
+- 状态记录 `status.md` 增加未关闭 `BUG-xxx`；当前 REQ 关联 P0/P1 未关闭时不得进入已验证；
+- 修 bug：派 Dev 在现有 feature/hotfix 处理，QA 复验后再关闭；P2/P3 可 deferred，但不能删除；
+- 规则、模板和门禁见 [bugs.md](../../global/bugs.md)。
+
 ## 6. 派 QA
 
 QA 只读。briefing 带：
@@ -142,3 +149,4 @@ QA 不提交、不改状态。
 - 不手动改 `.aw/claims/`；
 - 外部可见动作（push/merge/发布）按用户授权执行；
 - 导出/截图/日志写 `<local-root>/.aw/exports/<REQ>/`；临时文件写 `.aw/tmp/`；禁止写盘根、`%TEMP%`、Desktop、Downloads。
+- QA 维护 bug 内容并由 BA 提交；当前 REQ 未关闭 P0/P1 不得通过，发布前全局不得有未关闭 P0/P1。

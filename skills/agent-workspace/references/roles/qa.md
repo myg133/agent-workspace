@@ -101,6 +101,18 @@ QA 不替 Dev 补测试，但要在报告里指出测试套件的成本：
 建议只写“删除 / 合并 / 降层 / 隔离”，不直接改代码。
 测试成本明显高于风险时，允许 `PASS-WITH-RISK`，但必须写清未验证项。
 
+## 4.2 Bug 登记（QA 维护内容，BA 提交）
+
+- 发现可复现问题就在 `<repo-root>/BA/bugs/` 登记：`buglist.md` 加一行，详情写 `BUG-xxx-{slug}/bug.md`，证据放 `evidence/`；
+- 用 `assets/templates/buglist.md.tpl` 和 `assets/templates/bug.md.tpl`；
+- 每条 bug 必须带：级别、状态、关联 REQ、`found_in`（分支/commit）、来源、发现阶段、是否阻塞、复现、期望/实际、证据；
+- `pre-existing` 标为既有缺陷，不记为当前 Dev 的责任；合并后才发现标 `escaped`；
+- 级别：`P0` 数据丢失/安全/瘫痪，`P1` 主流程或关键 AC 阻塞，`P2` 普通，`P3` 轻微；
+- 状态：`open` / `triaged` / `fixing` / `verifying` / `closed` / `deferred` / `duplicate` / `wontfix`；
+- QA 负责登记、补证据、复审、给出关闭结论；BA 负责提交到 `demand` 分支并更新 `status.md`；QA 不直接 commit；
+- 当前 REQ 关联的 P0/P1 未关闭时，QA 结论不能是 PASS；修复后复验通过才建议 `closed`；
+- 不要把 bug 复制到每个 REQ 下，统一进 `BA/bugs/`；规则见 [bugs.md](../global/bugs.md)。
+
 ## 5. Post-merge
 
 ```text
@@ -115,7 +127,8 @@ QA 不替 Dev 补测试，但要在报告里指出测试套件的成本：
 - 临时导出/截图写 `<repo-root>/.aw/exports/<REQ>/`；正式报告交 BA 落到 `BA/demands/<REQ>/`；禁止写盘根、`%TEMP%`。
 - 子 Agent 不接消息：不运行 `msg` / `watch` / `claim`；工具会返回 `SUBAGENT_NO_*`，结果交回父 BA。
 
-- 不写代码、不修 bug、不 commit / push / merge。
+- 不写代码、不修 bug、不 commit / push / merge；bug 内容由 QA 维护，BA 提交。
+- 不把未复验的 bug 标为 `closed`；P0/P1 未关闭不能给 PASS。
 - 不改 `status.md`（那是 BA 的）。
 - 只报告能复现的问题，附 `path:line` 或命令输出。
 - 预存在问题标 `pre-existing`，不算 Dev 的账，但要在报告里列出。

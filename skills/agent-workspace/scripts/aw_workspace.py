@@ -616,8 +616,9 @@ def cmd_init(args) -> int:
         ("cleanup-log.md.tpl", "dispatch/cleanup-log.md"),
     ]:
         _copy_template(target / dst, tpl)
-    for d in ("demands", "backlog/inbox", "backlog/refined", "sprint", "decisions"):
+    for d in ("demands", "bugs", "backlog/inbox", "backlog/refined", "sprint", "decisions"):
         write_text(target / d / ".gitkeep", "")
+    _copy_template(target / "bugs" / "buglist.md", "buglist.md.tpl")
     git("add", "-A", cwd=target)
     commit(target, "[Init] 需求管理分支（含 bootstrap）", ident)
     print("  ✓ demand")
@@ -4998,6 +4999,7 @@ def cmd_upgrade(args) -> int:
     # 2. 补 bootstrap
     bootstrap = [
         ("BA/README.md", "ba-readme.md.tpl"),
+        ("BA/bugs/buglist.md", "buglist.md.tpl"),
         ("BA/dispatch/rules.md", "dispatch-rules.md.tpl"),
         ("BA/dispatch/agent-registry.md", "agent-registry.md.tpl"),
         ("BA/dispatch/req-registry.md", "req-registry.md.tpl"),

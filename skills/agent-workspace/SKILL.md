@@ -1,9 +1,9 @@
 ---
 name: agent-workspace
-description: 多 Agent（multi-agent）协作工作区规范（workspace / single 双模式；Git worktree、claim、handoff、WIP=1、MCP、bus、MQTT）。用于初始化/迁移 code/BA/Deploy 平铺 worktree，管理 develop/feature/REQ/release/hotfix 分支与 demand/deploy/bus 线，按 Planner/BA/Guide/Dev/QA/Deploy/Explore/Notifier 分工，执行 WIP=1 认领、队列、handoff/resume、状态/REQ 编号、消息、wake、worktree 回收、发布/回滚。single 用于不改代码布局、独立 docs 仓库 + 本地 .aw 的双仓项目。用户提到多 Agent、多需求并行、worktree、认领、交接、分支污染、工作区迁移、发布/回滚时使用；普通单 Agent 自己编码（没有 BA/Planner 角色）、一次性脚本、纯 review 不适用。
+description: 多 Agent（multi-agent）协作工作区规范（workspace / single 双模式；Git worktree、claim、handoff、WIP=1、MCP、bus、MQTT）。用于初始化/迁移 code/BA/Deploy 平铺 worktree，管理 develop/feature/REQ/release/hotfix 分支与 demand/deploy/bus 线，按 Planner/BA/Guide/Dev/QA/Deploy/Explore/Notifier 分工，执行 WIP=1 认领、队列、handoff/resume、状态/REQ 编号、缺陷台账、消息、wake、worktree 回收、发布/回滚。single 用于不改代码布局、独立 docs 仓库 + 本地 .aw 的双仓项目。用户提到多 Agent、多需求并行、worktree、认领、交接、分支污染、工作区迁移、发布/回滚时使用；普通单 Agent 自己编码（没有 BA/Planner 角色）、一次性脚本、纯 review 不适用。
 metadata:
   short-description: 多 Agent 协作工作区（workspace/single）
-  version: 2.9.3
+  version: 2.10.0
 ---
 
 # Agent Workspace
@@ -59,6 +59,7 @@ metadata:
 10. **代码默认无注释**：用命名/类型/测试表达意图；禁止 TODO/FIXME、注释掉的代码、给下一个 Agent 的提醒。
 11. **新代码过原生 Lint**：JS/TS 用 ESLint，Python 用 Ruff，Go 用 golangci-lint；Rust 用 clippy/fmt，构建必须走 sccache + cargo-sweep；不放宽规则来通过。
 12. **BA 不自己实现/测试/部署**：实现必须 spawn Dev，验证派 QA，发布派 Deploy；单文件、10 轮内完成都不是例外。
+13. **缺陷台账**：QA 在 `BA/bugs/`（single 为 `<docs_root>/bugs/`）维护 `buglist.md` 与 `BUG-xxx/` 内容，BA 提交；未关闭 P0/P1 阻塞合并/发布。
 
 共享细节：
 
@@ -66,6 +67,7 @@ metadata:
 - [Lint Profiles：minimal / strict](references/global/lint-profiles.md)
 - [非代码交付与协作纪律](references/global/delivery.md)
 - [测试预算](references/global/testing.md)
+- [缺陷台账](references/global/bugs.md)
 - [会话预算](references/global/session-budget.md)
 - [探索权唯一](references/global/exploration.md)
 - [任务预检](references/global/task-sizing.md)

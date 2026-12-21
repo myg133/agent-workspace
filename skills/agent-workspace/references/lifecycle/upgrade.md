@@ -40,6 +40,7 @@
 
 ```bash
 cp <skill>/assets/templates/ba-readme.md.tpl         BA/README.md
+cp <skill>/assets/templates/buglist.md.tpl           BA/bugs/buglist.md
 cp <skill>/assets/templates/dispatch-rules.md.tpl    BA/dispatch/rules.md
 cp <skill>/assets/templates/agent-registry.md.tpl    BA/dispatch/agent-registry.md
 cp <skill>/assets/templates/req-registry.md.tpl      BA/dispatch/req-registry.md

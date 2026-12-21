@@ -29,7 +29,7 @@
 | `workspace` | orphan | `<repo-root>/` | BA（极少） | 仅 README + .gitignore |
 | `main` | orphan | 无 | 发布管理员 | 生产发布标记 + tag |
 | `develop` | 普通（源自 main） | `code/` | 仅通过 PR 合并 | 业务源码、CI 配置 |
-| `demand` | orphan | `BA/` | BA | 需求、迭代、调度 |
+| `demand` | orphan | `BA/` | BA | 需求、缺陷台账、迭代、调度 |
 | `deploy` | orphan | `Deploy/` | Deploy / CD | Kustomize、Application、Ingress |
 | `feature/REQ-xxx` | 普通（源自 develop） | `feature-REQ-xxx/` | Dev | 单需求开发 |
 | `release/vX.Y.Z` | 普通（源自 develop） | 无（临时） | 发布管理员 | 冻结回归 |

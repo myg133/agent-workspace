@@ -74,6 +74,8 @@ class WorkspaceCase(unittest.TestCase):
         self.assertIn("branch refs/heads/demand", wt)
         self.assertIn("branch refs/heads/deploy", wt)
         self.assertTrue((self.repo / "BA" / "dispatch" / "agent-registry.md").exists())
+        self.assertTrue((self.repo / "BA" / "bugs" / "buglist.md").exists())
+        self.assertIn("Bug 台账", (self.repo / "BA" / "bugs" / "buglist.md").read_text(encoding="utf-8"))
 
     def test_comment_lint_and_pre_commit(self):
         code = self.repo / "code"

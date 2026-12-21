@@ -225,6 +225,16 @@ git push origin demand
 
 > 返工不复用旧 Dev 对话；新 Dev 从 worktree + 上一版报告恢复上下文。
 
+## 5.2 缺陷台账
+
+- 台账位置：`<repo-root>/BA/bugs/`；QA 维护内容，BA 提交到 `demand` 分支；
+- 每次接需求/状态变更前读 `BA/bugs/buglist.md`，把和当前 REQ 关联的 `BUG-xxx` 写入 `status.md` 的未关闭 Bug/阻塞项；
+- QA 交来的 `buglist.md`、`BUG-xxx-{slug}/bug.md`、`evidence/` 由 BA 校验编号与级别后提交，不覆盖 QA 的复现/证据原文；
+- 当前 REQ 关联的 P0/P1：置 `已退回` 或阻塞，派 Dev 在原 feature/hotfix 修复；修复后派 QA 复验；
+- 关闭必须带 QA 复验结论；P2/P3 可 `deferred`，但不得从 buglist 删除；
+- 提交示例：`[BA] BUG-001: 登记/关闭登录 500 (关联: BUG-001) [session: <id>]`；
+- 规则、字段和级别见 [bugs.md](../global/bugs.md)。
+
 ## 6. 回收
 
 ```text
@@ -257,3 +267,4 @@ git push origin --delete feature/REQ-003
 - 导出/截图/日志写 `<repo-root>/.aw/exports/<REQ>/`；临时文件写 `.aw/tmp/`；禁止写盘根、`%TEMP%`、Desktop、Downloads。
 - `push` / `merge` / `--delete` 属于外部可见动作，用户未预授权时先确认。
 - 需求编号不复用；取消的需求保留占位行。
+- QA 维护 bug 内容并由 BA 提交；当前 REQ 未关闭 P0/P1 不得进入 `已验证`，发布前全局不得有未关闭 P0/P1。

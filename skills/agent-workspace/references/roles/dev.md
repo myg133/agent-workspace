@@ -110,10 +110,12 @@ REQ-001 开发完成
 
 QA 失败或 BA 退回时，新 Dev：
 
-1. 读 `return_reason` + 上一版 `verification-report.md`；
+1. 读 `return_reason` + 上一版 `verification-report.md`；若是 bug，读 `BA/bugs/BUG-xxx-*/bug.md`；
 2. 在同一个 worktree 上继续，不新建 worktree；
 3. 只修失败项和受影响范围，不重新实现整个需求；
-4. 重新跑快速门禁，更新报告，再次 handoff。
+4. bug 修复只加 1 条回归测试，commit 与 handoff 带 `BUG-xxx`；
+5. 不把 bug 标为 closed，关闭由 QA 复验、BA 提交；
+6. 重新跑快速门禁，更新报告，再次 handoff。
 
 ## 7. Step 6 PR 与回收
 

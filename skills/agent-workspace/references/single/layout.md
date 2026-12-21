@@ -51,15 +51,20 @@ worktrees/
 
 ```text
 docs/
-└── demands/
-    └── REQ-001/
-        ├── demand.md
-        ├── acceptance.md
-        ├── status.md
-        └── test-cases/
+├── demands/
+│   └── REQ-001/
+│       ├── demand.md
+│       ├── acceptance.md
+│       ├── status.md
+│       └── test-cases/
+└── bugs/
+    ├── buglist.md
+    └── BUG-001-{slug}/
+        ├── bug.md
+        └── evidence/
 ```
 
-Dev/QA 只读；BA 写。
+Dev/QA 只读；BA 写。QA 维护 bug 内容，由 BA 提交。
 
 ## 5. 写入边界与导出目录（硬规则）
 

@@ -11,7 +11,7 @@
 |------|------|------|------|
 | `./` | `workspace` | **根容器** | **只跟踪 README.md + .gitignore**（白名单防御） |
 | `code/` | `develop` | CI 主工作区 | 主开发分支，CI 构建源；`.gitignore` 由 develop 跟踪 |
-| `BA/` | `demand` | BA Agent | 需求管理、迭代计划、Agent 注册；`.gitignore` 由 demand 跟踪 |
+| `BA/` | `demand` | BA Agent | 需求管理、缺陷台账、迭代计划、Agent 注册；`.gitignore` 由 demand 跟踪 |
 | `Deploy/` | `deploy` | Deploy Agent | helm/k8s/部署配置，不做构建；`.gitignore` 由 deploy 跟踪 |
 | `feature-REQ-xxx/` | `feature/REQ-xxx` | Dev Agent | 需求开发，按需创建，合并后清理 |
 | `hotfix-xxx/` | `hotfix/xxx` | Dev Agent | 紧急修复，按需创建 |

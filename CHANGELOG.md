@@ -2,6 +2,18 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。
 
+## [2.10.0] - 2026-12-21
+
+### 缺陷台账
+
+- 新增 `references/global/bugs.md`：缺陷登记、级别、状态、写入权与门禁；
+- workspace 台账位于 `BA/bugs/`，single 位于 `<docs_root>/bugs/`；包含 `buglist.md` 和每个 `BUG-xxx-{slug}/bug.md`、`evidence/`；
+- **QA 维护内容，BA 提交**：不改变 `demand` 分支单一提交者；QA 仍不直接 commit；
+- P0/P1 门禁：当前 REQ 未关闭 P0/P1 不能进入已验证/合并；发布前全局无未关闭 P0/P1；
+- 模板：`buglist.md.tpl`、`bug.md.tpl`；status 模板增加“未关闭 Bug”字段；
+- `init` 创建 `BA/bugs/buglist.md`，`upgrade` 检测补齐；workspace / single 文档、角色与测试同步；
+- 版本 2.10.0。
+
 ## [2.9.3] - 2026-12-21
 
 ### 开源协议元数据对齐

@@ -18,6 +18,7 @@
 |------|------|
 | `code/`、`feature-REQ-xxx/` | 功能位置、调用链 |
 | `BA/demands/REQ-xxx/` | 需求、验收、状态、决策记录 |
+| `BA/bugs/` | 缺陷台账（buglist、复现、验证） |
 | `BA/plan/`、`BA/decisions/` | 路线图、优先级、ADR |
 | `BA/contracts/` | 接口与版本 |
 | `git log` / `bus` | 最近变更、沟通记录 |
