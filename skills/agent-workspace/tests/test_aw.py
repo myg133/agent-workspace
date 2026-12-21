@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -1476,6 +1477,59 @@ class WorkspaceCase(unittest.TestCase):
         remote = next(r for r in merged if r["agent"] == "ba-remote")
         self.assertEqual(remote["source"], "mqtt")
         self.assertEqual(remote["status"], "online")
+
+    # ---- 子进程超时 ----
+    @staticmethod
+    def _pid_alive(pid):
+        if os.name == "nt":
+            import ctypes
+            handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, int(pid))
+            if not handle:
+                return False
+            try:
+                code = ctypes.c_ulong()
+                ok = ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+                return bool(ok) and code.value == 259
+            finally:
+                ctypes.windll.kernel32.CloseHandle(handle)
+        try:
+            os.kill(int(pid), 0)
+            return True
+        except OSError:
+            return False
+
+    def test_git_timeout_kills_pipe_holding_descendants(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "aw_core_timeout", AW.parent / "aw_core.py")
+        core = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(core)
+        pidfile = self.tmp / "descendant.pid"
+        child = (
+            "import subprocess, sys, time\n"
+            "child = subprocess.Popen([sys.executable, '-c', "
+            "'import time; time.sleep(60)'])\n"
+            "open(sys.argv[1], 'w').write(str(child.pid))\n"
+            "time.sleep(60)\n"
+        )
+        started = time.monotonic()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            core.run_process([sys.executable, "-c", child, str(pidfile)],
+                             timeout=1.5, text=True)
+        elapsed = time.monotonic() - started
+        self.assertLess(elapsed, 10, "超时后仍在等管道 EOF")
+        pid = int(pidfile.read_text(encoding="utf-8").strip())
+        for _ in range(50):
+            if not self._pid_alive(pid):
+                break
+            time.sleep(0.1)
+        alive = self._pid_alive(pid)
+        if alive:
+            try:
+                os.kill(pid, 9)
+            except OSError:
+                pass
+        self.assertFalse(alive, "超时只杀了直接子进程，孙进程仍在")
 
     # ---- 升级检查 ----
     def test_upgrade_clean(self):

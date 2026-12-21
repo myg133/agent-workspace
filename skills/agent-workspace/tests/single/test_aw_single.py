@@ -367,6 +367,23 @@ class SingleCase(unittest.TestCase):
         branch = git(["show-ref", "--verify", "refs/heads/bus"], self.code)
         self.assertEqual(branch.returncode, 0)
 
+    def test_bus_messages_batch_many(self):
+        ids = []
+        for index in range(5):
+            sent = run(["msg", "send", "--to", "ba-2", "--type", "fyi",
+                        "--body", "batch-%d\n中文正文" % index], self.tmp, self.env)
+            self.assertEqual(sent.returncode, 0, sent.stderr)
+            ids.append(sent.stdout.split()[1])
+        log = run(["bus", "log"], self.tmp)
+        self.assertEqual(log.returncode, 0, log.stderr)
+        for mid in ids:
+            self.assertIn(mid, log.stdout)
+        for index, mid in enumerate(ids):
+            show = run(["bus", "show", mid], self.tmp)
+            self.assertEqual(show.returncode, 0, show.stderr)
+            self.assertIn("batch-%d" % index, show.stdout)
+            self.assertIn("中文正文", show.stdout)
+
     def test_msg_report_prefers_planner_then_broadcasts(self):
         presence = self.tmp / ".aw" / "presence"
         presence.mkdir(parents=True, exist_ok=True)

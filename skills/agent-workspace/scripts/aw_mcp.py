@@ -24,6 +24,8 @@ import sys
 import threading
 import time
 from pathlib import Path
+ 
+import aw_core
 
 AW = Path(__file__).resolve().parent / "aw.py"
 
@@ -111,9 +113,9 @@ def run_aw(argv: list[str], agent: str | None = None, token: str | None = None,
     extra = {}
     if os.name == "nt":
         extra["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
-    return subprocess.run(
+    return aw_core.run_process(
         [sys.executable, str(AW), *argv],
-        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        text=True, encoding="utf-8", errors="replace",
         env=env, timeout=timeout, cwd=os.getcwd(), **extra,
     )
 

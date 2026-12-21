@@ -1033,11 +1033,13 @@ def _bus_enabled(cfg: dict) -> bool:
 
 def _git_raw(args: list[str], cwd: Path, data: bytes | None = None,
              env: dict | None = None) -> subprocess.CompletedProcess:
-    proc = subprocess.run(
-        ["git", "-c", "core.quotepath=false", *args],
-        cwd=str(cwd), input=data, capture_output=True, timeout=120,
-        env=env, **_win_no_window(),
-    )
+    try:
+        proc = aw_core.run_process(
+            ["git", "-c", "core.quotepath=false", *args],
+            cwd=cwd, input=data, timeout=120, env=env, **_win_no_window(),
+        )
+    except subprocess.TimeoutExpired:
+        raise ToolError("git %s 超时（120s）" % (" ".join(args)), 1)
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout or b"").decode("utf-8", "replace").strip()
         raise ToolError("git %s 失败: %s" % (" ".join(args), detail), 1)
@@ -1135,15 +1137,42 @@ def _bus_messages(root: Path, cfg: dict) -> list[dict]:
     if not ref:
         return []
     code = Path(cfg["code_root"])
-    names = git("ls-tree", "-r", "--name-only", ref, "messages/", cwd=code, check=False).stdout.splitlines()
-    out = []
-    for name in names:
-        if not name.endswith(".json"):
+    shas = []
+    for line in git("ls-tree", "-r", ref, "messages/", cwd=code, check=False).stdout.splitlines():
+        meta, sep, name = line.partition("\t")
+        if not sep or not name.endswith(".json"):
             continue
-        proc = git("show", "%s:%s" % (ref, name), cwd=code, check=False)
+        parts = meta.split()
+        if len(parts) >= 3 and parts[1] == "blob":
+            shas.append(parts[2])
+    if not shas:
+        return []
+    # 一次 cat-file --batch 按 blob sha 读完整个 bus；逐条 git show 是
+    # O(消息数) 个进程，按 ref:path 查询也会为每条重走树，上千条会拖到分钟级。
+    request = "".join(sha + "\n" for sha in shas).encode("ascii")
+    proc = _git_raw(["cat-file", "--batch"], code, data=request)
+    blob = proc.stdout
+    out = []
+    pos = 0
+    for _sha in shas:
+        header_end = blob.find(b"\n", pos)
+        if header_end < 0:
+            break
+        header = blob[pos:header_end].split()
+        pos = header_end + 1
+        if len(header) < 3:
+            continue
         try:
-            data = json.loads(proc.stdout)
+            size = int(header[2])
         except ValueError:
+            break
+        content = blob[pos:pos + size]
+        pos += size
+        if blob[pos:pos + 1] == b"\n":
+            pos += 1
+        try:
+            data = json.loads(content)
+        except (UnicodeDecodeError, ValueError):
             continue
         if isinstance(data, dict) and data.get("id"):
             out.append(data)

@@ -2,6 +2,26 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。
 
+## [2.10.2] - 2026-12-21
+
+### 修复：single bus 首轮逐条 git show，扫描慢到分钟级
+
+- `aw_single._bus_messages()` 改为一次 `ls-tree` 取 blob sha，再用单次 `cat-file --batch` 读取；
+  不再对每条消息执行 `git show <ref>:<path>`；
+- `yf-anspire-cn` 的 1477 条 bus 消息：`bus log` 从分钟级（逐条约 0.26s/条）降到约 1.4s；
+- 补 `test_bus_messages_batch_many`，覆盖多消息、换行和中文正文；
+- 版本 2.10.2。
+
+## [2.10.1] - 2026-12-21
+
+### 修复：git 超时只杀直接子进程，watcher 永久卡死
+
+- `aw_core.run_process()` 统一处理超时：Windows 用 `taskkill /F /T`、POSIX 用独立进程组杀整棵进程树；
+- 输出改落临时文件，不再用 `stdout=PIPE` 排空，避免 git 派生的 ssh 占据管道导致永久等待 EOF；
+- `aw_core.git()`、`aw_single._git_raw()`、`aw_mcp.run_aw()` 统一走该路径；
+- 补齐超时杀死持有管道孙进程的回归测试；
+- 版本 2.10.1。
+
 ## [2.10.0] - 2026-12-21
 
 ### 缺陷台账

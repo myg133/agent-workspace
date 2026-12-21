@@ -9,12 +9,15 @@ remote 归一、project identity、MQTT 客户端、注释 lint / 路径守卫�
 from __future__ import annotations
 
 import json
+import locale
 import os
 import re
 import secrets
+import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from urllib.parse import urlparse
@@ -172,15 +175,106 @@ def write_json(path: Path, data) -> None:
             time.sleep(0.05 * (attempt + 1))
 
 
+def kill_process_tree(proc: subprocess.Popen, own_group: bool = False) -> None:
+    """超时清理：连同子进程一起杀，不能只杀直接子进程。
+
+    git 在 SSH 传输下会派生 ssh；只 kill git 会让 ssh 继续持有 stdout/stderr
+    管道，后续排空永远等不到 EOF（watcher 主循环因此永久卡住）。
+    """
+    if proc.poll() is None:
+        if os.name == "nt":
+            try:
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                    capture_output=True, timeout=5, **win_no_window(),
+                )
+            except (OSError, subprocess.SubprocessError):
+                pass
+        elif own_group:
+            try:
+                os.killpg(os.getpgid(proc.pid), getattr(signal, "SIGKILL", signal.SIGTERM))
+            except OSError:
+                pass
+    if proc.poll() is None:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+
+def run_process(cmd, *, cwd: Path | str | None = None, env=None, input=None,
+                timeout: float | None = None, text: bool = False,
+                encoding: str | None = None, errors: str | None = None,
+                **extra) -> subprocess.CompletedProcess:
+    """带超时的子进程：输出落临时文件，超时杀整棵进程树。
+
+    不用 stdout=PIPE：git 派生的 ssh 若在 git 被终止后继续存活，会持有管道写端，
+    主线程排空管道就永远等不到 EOF（watcher 因此卡死）。临时文件没有这个依赖。
+    """
+    out_file = tempfile.TemporaryFile()
+    err_file = tempfile.TemporaryFile()
+    in_file = None
+    try:
+        if input is not None:
+            in_file = tempfile.TemporaryFile()
+            charset = encoding or locale.getpreferredencoding(False)
+            data = input.encode(charset, errors or "strict") if isinstance(input, str) else input
+            in_file.write(data)
+            in_file.seek(0)
+        kwargs = {
+            "cwd": str(cwd) if cwd else None,
+            "env": env,
+            "stdout": out_file,
+            "stderr": err_file,
+        }
+        if in_file is not None:
+            kwargs["stdin"] = in_file
+        own_group = False
+        if timeout is not None and os.name != "nt" and "start_new_session" not in extra:
+            extra = {**extra, "start_new_session": True}
+        if extra.get("start_new_session"):
+            own_group = True
+        kwargs.update(extra)
+        proc = subprocess.Popen(cmd, **kwargs)
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            kill_process_tree(proc, own_group=own_group)
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+            raise
+        out_file.seek(0)
+        err_file.seek(0)
+        out = out_file.read()
+        err = err_file.read()
+        if text or encoding or errors:
+            charset = encoding or locale.getpreferredencoding(False)
+            codec_errors = errors or "strict"
+            out = out.decode(charset, codec_errors)
+            err = err.decode(charset, codec_errors)
+        return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+    finally:
+        for stream in (in_file, out_file, err_file):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+
+
 def git(*args: str, cwd: Path | str | None = None, check: bool = True,
         timeout: float | None = None, error_cls=AwError) -> subprocess.CompletedProcess:
     # core.quotepath=false：中文/空格文件名按原样输出，避免 "\346\226\207" 这类转义
     cmd = ["git", "-c", "core.quotepath=false", *args]
     try:
-        proc = subprocess.run(
-            cmd, cwd=str(cwd) if cwd else None, timeout=timeout,
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
-            **win_no_window(),
+        proc = run_process(
+            cmd, cwd=cwd, timeout=timeout, text=True,
+            encoding="utf-8", errors="replace", **win_no_window(),
         )
     except subprocess.TimeoutExpired:
         raise error_cls("git %s 超时（%ss）" % (" ".join(args), timeout))
