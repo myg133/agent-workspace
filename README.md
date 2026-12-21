@@ -3,7 +3,7 @@
 > 用 Git 当状态层的多 Agent 开发工作流：**一个需求 = 一个 worktree = 一个容器**。
 
 [![Agent Plugins](https://img.shields.io/badge/spec-Agent%20Plugins%201.0.0-blue)](https://agent-plugins.org)
-[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![License](https://img.shields.io/badge/license-MITNC--1.0-green)](LICENSE)
 
 ## 它解决什么
 
@@ -268,4 +268,4 @@ docs/                                设计稿与案例（含归档）
 
 ## License
 
-[MIT](LICENSE)
+[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)

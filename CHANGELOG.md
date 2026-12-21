@@ -2,6 +2,15 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。
 
+## [2.9.3] - 2026-12-21
+
+### 开源协议元数据对齐
+
+- LICENSE 已更新为 MIT + NO CLAUDE License（MITNC-1.0 / SPDX LicenseRef-MITNC-1.0）；
+- plugin.json 的 `license` 从 `MIT` 改为 `LicenseRef-MITNC-1.0`；
+- README 的 License badge 与末尾 License 链接改为 MITNC-1.0；
+- 无代码变化，版本 2.9.3。
+
 ## [2.9.2] - 2026-12-21
 
 ### 修复：single presence 把 session map 当会话记录
