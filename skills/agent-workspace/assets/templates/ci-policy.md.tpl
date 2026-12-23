@@ -1,69 +1,32 @@
 # CI/CD 项目画像
-
-> 适用项目：`<项目名>`
-> 放置：`BA/plan/ci-policy.md`（Planner 维护）
-> 通用规则见 `references/lifecycle/ci-cd.md`；本文件只写项目特有事实。
+`<项目名>`：Planner 维护 `BA/plan/ci-policy.md`，只写项目事实；通用 `references/lifecycle/ci-cd.md`。
 
 ## 1. 仓库与分支
-
-| 项 | 值 |
-|----|----|
-| 代码仓库 | `<remote>` |
-| 开发主干 | `develop` |
-| 需求分支前缀 | `feature/REQ-<slug>` |
-| 集成分支 | `feature/REQ-<line>-line`（可选） |
-| 普通缺陷分支 | `fix/BUG-<id>-<slug>` |
-| 热修分支 | `hotfix/<slug>`（仅真实热修） |
-| 受保护分支 | `develop` / `release` / `test` / `main` |
-| 常驻环境分支 | `<release>` / `<test>`；与版本分支 `release/vX.Y.Z` 区分 |
+`<remote>`；主干 `develop`；需求 `feature/REQ-<slug>`；可选集成 `feature/REQ-<line>-line`；普通 `fix/BUG-<id>-<slug>`；真实热修 `hotfix/<slug>`；保护 `develop/release/test/main`；常驻 `<release>`/`<test>` 非版本 `release/vX.Y.Z`。
 
 ## 2. 必过流水线
-
-| 门禁 | 名称/位置 | 说明 |
-|----|----|----|
-| 父流水线 required job | `<job 列表>` | 全部成功才算绿 |
-| bridge 子流水线 | `<触发条件/名称>` | 子流水线也必须全绿 |
-| 分支未落后 | `<up-to-date-with-develop>` | 落后则重新同步 |
-| 契约 | `<contract/check:generated>` | 源文件与生成物一致 |
-| 分片/清单 | `<web-shard-check>` | 新增/删除文件后重新生成 |
-| 其他 | `<...>` | |
-
-**绿的定义**：父流水线全部 required job 成功 **且** 所有 bridge 子流水线成功 **且** 上表附加门禁成功。
+全绿：父 required `<job 列表>` + 所有 bridge `<触发条件/名称>` + 附加门禁。`<up-to-date-with-develop>` 未落后；`<contract/check:generated>` 源/生成物一致；`<web-shard-check>` 增删文件重生成；其他 `<...>`。
 
 ## 3. 环境映射
-
-| 触发 | 构建 | 部署 | 备注 |
-|----|----|----|----|
-| `develop` 推送 | `<是/否>` | `<开发环境>` | 不改发布 tag |
-| `<release>` 分支 | `<否，切已有 tag>` | `<UAT>` | 验证链只到 UAT |
-| `<test>` 分支 | `<否，切已有 tag>` | `<demo>` | 用户手动推进 |
-| `hotfix/*` | `<是>` | `<无>` | 仅真实热修 |
-| 版本 tag | `<按 release.md>` | `<生产>` | 需授权与回滚目标 |
+|触发|构建|部署/约束|
+|---|---|---|
+|`develop` push|`<是/否>`|`<开发环境>`，不改发布 tag|
+|`<release>`|`<否，切已有 tag>`|`<UAT>`，验证止于 UAT|
+|`<test>`|`<否，切已有 tag>`|`<demo>`，用户手动推进|
+|`hotfix/*`|`<是>`|`<无>`，仅热修|
+|版本 tag|`<按 release.md>`|`<生产>`，需授权/回滚目标|
 
 ## 4. 确定性失败处理
-
-| job/症状 | 根因 | 处理 | 禁止 |
-|----|----|----|----|
-| `<up-to-date-with-develop>` | 分支落后 | 合并最新 `origin/develop` 后重推 | 合并过期分支 |
-| `<contract / check:generated>` | 改了生成物或漏生成 | 只改源文件/契约，运行生成脚本 | 手改生成文件 |
-| `<web-shard-check>` | 分片清单未更新 | 重新生成清单，源与清单一起提交 | 手改用例数或只改一边 |
-| 迁移编号冲突 | `develop` 已占用同号 | 顺延编号，保持链连续，校验往返 | 改历史迁移/重复编号 |
-| 最小授权断言 | 新表未登记归属角色 | 登记正确角色，只给写入角色授权 | 给其他角色加授权 |
-| e2e 超时 | 资源竞争或阈值过紧 | 先分类；阈值问题统一调整测试超时 | 改产品行为/禁用用例 |
-| hotfix 变量缺失 | 保护变量未暴露 | 普通缺陷改 `fix/*`；确需热修再补变量 | 绕过保护 |
+- `<up-to-date-with-develop>`：落后则合最新 `origin/develop` 再推，不合过期分支。
+- `<contract / check:generated>`：改源/契约后跑生成脚本，不手改生成物。`<web-shard-check>`：重生成清单与源同提交，不手改用例数或只改一侧。
+- 迁移撞号：顺延且链连续，校验往返，不改历史/重复号；最小授权失败：新表登记归属，仅授权写入角色。
+- E2E 超时先分资源/阈值；统一调测试阈值，不改产品行为/禁用用例。保护变量缺失：普通缺陷 `fix/*`，真实热修补变量，不绕保护。
 
 ## 5. 生成物与迁移
-
-- 契约源：`<路径>`；生成命令：`<命令>`；提交规则：`<源+生成物>`。
-- 迁移目录：`<路径>`；编号规则：`<规则>`；长度限制：`<限制>`。
-- 分片清单：`<路径>`；生成命令：`<命令>`。
+契约 `<路径>` / `<命令>` / `<源+生成物>`；迁移 `<路径>` / 编号 `<规则>` / 长度 `<限制>`；分片 `<路径>` / `<命令>`。
 
 ## 6. 凭据与观察
-
-- PAT/Token 位置：`.aw/secrets/<name>.env` 或环境变量 `<NAME>`。
-- 查询流水线：`<API/CLI 命令>`。
-- 只读约束：禁止回显 token、禁止把 token 写进日志/提交。
+`.aw/secrets/<name>.env` 或 `<NAME>`；查询 `<API/CLI 命令>`；只读、不回显 token、不写入日志/提交。
 
 ## 7. 报告附加字段
-
-- `<项目特有字段，例如部署环境编号、镜像 tag 规则、临时数据清理方式>`
+`<项目特有字段，例如部署环境编号、镜像 tag 规则、临时数据清理方式>`

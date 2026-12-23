@@ -1,1942 +1,1062 @@
 #!/usr/bin/env python3
-"""agent-workspace-single: 单机、双仓、传统分支的轻量协作层。
-
-只负责本地 claim / queue / feature worktree；不写 docs 状态，不创建
-demand/bus/deploy 分支。依赖 Python 3.8+ 标准库与 git。
-"""
-
 from __future__ import annotations
 
 import argparse
-import datetime as _dt
-import hashlib
+import datetime as dt
 import json
 import os
 import re
 import secrets
-import socket
 import subprocess
 import sys
 import threading
 import time
+from contextlib import suppress
 from pathlib import Path
-from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import aw_core
-from aw_core import (
-    FileLock,
-    REQ_FORMAT_HINT,
-    REQ_RE,
-    STATE_DIR,
-    init_console as _init_console,
-    load_paho as _load_paho,
-    mqtt_client as _mqtt_client,
-    mqtt_config as _mqtt_config,
-    mqtt_topic as _mqtt_topic,
-    normalize_remote as _normalize_remote,
-    now as _now,
-    read_json,
-    write_json,
-)
-
+from aw_core import (FileLock, REQ_FORMAT_HINT, REQ_RE, STATE_DIR, init_console,
+                     mqtt_client, mqtt_config, mqtt_topic, now, read_json, write_json)
 
 class ToolError(aw_core.AwError):
     pass
 
-
-def _is_subagent() -> bool:
-    return aw_core.is_subagent()
-
-
-def _reject_subagent(action: str) -> None:
+def reject_subagent(action):
     aw_core.reject_subagent(action, ToolError, 3)
 
+def git(*args, cwd=None, check=True, timeout=None):
+    return aw_core.git(*args, cwd=cwd, check=check, timeout=timeout, error_cls=ToolError)
 
-def _win_startupinfo():
+def say(text, code=0):
+    print(text)
+    return code
+
+def warn(text):
+    print(text, file=sys.stderr)
+
+def dump(data, indent=2):
+    return json.dumps(data, ensure_ascii=False, indent=indent)
+
+def state(root, folder, key):
+    return root / STATE_DIR / folder / f"{key}.json"
+
+def fields(row, *keys, default=None):
+    return tuple(row.get(key, default) for key in keys)
+
+def public(row):
+    return {k: v for k, v in row.items() if k != "_path"}
+
+def records(folder, ordered=False):
+    paths = folder.glob("*.json")
+    for path in sorted(paths) if ordered else paths:
+        row = read_json(path, None)
+        if isinstance(row, dict):
+            yield path, row
+
+def win_options(detach=False):
     if os.name != "nt":
-        return None
+        return {"start_new_session": True} if detach else {}
     info = subprocess.STARTUPINFO()
     info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
     info.wShowWindow = getattr(subprocess, "SW_HIDE", 0)
-    return info
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+    if detach:
+        flags |= getattr(subprocess, "DETACHED_PROCESS", 8)
+        flags |= getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)
+    return {"creationflags": flags, "startupinfo": info}
 
-
-def _win_no_window() -> dict:
-    if os.name != "nt":
-        return {}
-    return {
-        "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
-        "startupinfo": _win_startupinfo(),
-    }
-
-
-def git(*args: str, cwd: Path | str | None = None, check: bool = True,
-        timeout: float | None = None) -> subprocess.CompletedProcess:
-    return aw_core.git(*args, cwd=cwd, check=check, timeout=timeout, error_cls=ToolError)
-
-
-def _find_config(args) -> Path:
-    explicit = getattr(args, "config", None) or os.environ.get("AW_SINGLE_CONFIG")
+def _find_config(args):
+    explicit = getattr(args, "config", None) or os.getenv("AW_SINGLE_CONFIG")
     if explicit:
         path = Path(explicit).expanduser()
         if path.is_dir():
-            path = path / STATE_DIR / "config.json"
+            path /= STATE_DIR + "/config.json"
         if not path.is_file():
-            raise ToolError("配置文件不存在: %s" % path, 2)
+            raise ToolError(f"配置文件不存在: {path}", 2)
         return path.resolve()
-    cur = Path.cwd().resolve()
-    for parent in [cur, *cur.parents]:
-        candidate = parent / STATE_DIR / "config.json"
-        if candidate.is_file():
-            return candidate
+    cwd = Path.cwd().resolve()
+    for parent in (cwd, *cwd.parents):
+        path = parent / STATE_DIR / "config.json"
+        if path.is_file():
+            return path
     raise ToolError("找不到 .aw/config.json；先运行 aw_single.py init", 2)
 
+def require_dir(key, path):
+    if not Path(path).is_dir(): raise ToolError(f"{key} 不存在: {path}", 2)
 
-def load_config(args) -> tuple[Path, dict]:
+def load_config(args):
     path = _find_config(args)
-    data = read_json(path, None)
-    if not isinstance(data, dict):
-        raise ToolError("配置文件不是合法 JSON: %s" % path, 2)
+    cfg = read_json(path, None)
+    if not isinstance(cfg, dict): raise ToolError(f"配置文件不是合法 JSON: {path}", 2)
     root = path.parent.parent
-    required = ("code_root", "docs_root", "base_branch", "worktree_root")
-    missing = [k for k in required if not str(data.get(k) or "").strip()]
-    if missing:
-        raise ToolError("配置缺字段: %s" % ", ".join(missing), 2)
-    for key in ("code_root", "docs_root", "worktree_root"):
-        value = Path(str(data[key])).expanduser()
-        if not value.is_absolute():
-            value = root / value
-        data[key] = str(value.resolve())
-    data.setdefault("branch_prefix", "feature/")
-    data.setdefault("demand_dir", "demands")
-    if not Path(data["code_root"]).is_dir():
-        raise ToolError("code_root 不存在: %s" % data["code_root"], 2)
-    if not Path(data["docs_root"]).is_dir():
-        raise ToolError("docs_root 不存在: %s" % data["docs_root"], 2)
-    return root, data
+    paths = "code_root docs_root worktree_root".split()
+    missing = [k for k in "code_root docs_root base_branch worktree_root".split() if not str(cfg.get(k) or "").strip()]
+    if missing: raise ToolError("配置缺字段: " + ", ".join(missing), 2)
+    for k in paths: cfg[k] = str((root / Path(str(cfg[k])).expanduser()).resolve())
+    cfg.setdefault("branch_prefix", "feature/")
+    cfg.setdefault("demand_dir", "demands")
+    for k in paths[:2]: require_dir(k, cfg[k])
+    return root, cfg
 
+def git_at(code, *args, timeout=None):
+    return git(*args, cwd=code, check=False, timeout=timeout)
 
-def _session() -> tuple[str, str]:
-    for key in ("AW_SESSION_ID", "PI_SESSION_ID", "DSH_SESSION_ID", "CLAUDE_SESSION_ID"):
-        value = (os.environ.get(key) or "").strip()
-        if value:
-            return value, key
-    return "proc-%d" % os.getpid(), "generated"
+def base_sha(code, branch):
+    p = git_at(code, "rev-parse", "--verify", branch)
+    if p.returncode: raise ToolError(f"base_branch 不存在: {branch}", 2)
+    return p.stdout.strip()
 
+def project(code):
+    require_dir("code_root", code)
+    return aw_core.project_identity(code, ToolError, 2)
 
-def _identity(args) -> dict:
-    agent = (getattr(args, "agent", None) or os.environ.get("AW_AGENT_ID") or "").strip()
+def cmd_init(args):
+    root, code, docs = (Path(p).expanduser().resolve() for p in (args.root, args.code_root, args.docs_root))
+    require_dir("code_root", code)
+    require_dir("docs_root", docs)
+    p = git_at(code, "rev-parse", "--show-toplevel")
+    if p.returncode: raise ToolError(f"code_root 不是 git 仓库: {code}", 2)
+    top = Path(p.stdout.strip()).resolve()
+    if top != code: raise ToolError(f"code_root 必须是 git 仓库根: {top}", 2)
+    base_sha(code, args.base_branch)
+    local = root / STATE_DIR
+    path = local / "config.json"
+    if path.exists(): raise ToolError(f"已经初始化: {path}", 2)
+    for d in ("claims", "sessions", "locks", "archive"): (local / d).mkdir(parents=True, exist_ok=True)
+    wt = (root / Path(args.worktree_root or "worktrees").expanduser()).resolve()
+    wt.mkdir(parents=True, exist_ok=True)
+    cfg = dict(profile="single", version=1, code_root=str(code), **project(code), docs_root=str(docs), worktree_root=str(wt))
+    cfg.update((k, getattr(args, k)) for k in ("base_branch", "branch_prefix", "demand_dir"))
+    host = args.mqtt_host.strip()
+    mqtt = dict(enabled=bool(host))
+    if host:
+        mqtt.update(host=host, port=args.mqtt_port, tls=not args.mqtt_no_tls, ca_file=args.mqtt_ca.strip(),
+                    username=args.mqtt_username.strip(), client_id=args.mqtt_client_id.strip(),
+                    password_env="AW_MQTT_PASSWORD", keepalive=30, topic_prefix="aw/v1")
+    bus = dict(enabled=True, branch="bus", push=True, poll_seconds=30)
+    write_json(path, dict(cfg, transport=dict(mode=args.transport, audit_bus=True, bus=bus), mqtt=mqtt))
+    if not (root / QUEUE).exists(): write_json(root / QUEUE, [])
+    return say(f"INITIALIZED {root}")
+
+def _identity(args):
+    agent = (getattr(args, "agent", None) or os.getenv("AW_AGENT_ID") or "").strip()
     if not agent:
         raise ToolError("MISSING_AGENT_ID\n提供 --agent 或设置 AW_AGENT_ID", 2)
-    sid, source = _session()
-    return {"agent_id": agent, "session_id": sid, "session_source": source}
+    for key in ("AW_SESSION_ID", "PI_SESSION_ID", "DSH_SESSION_ID", "CLAUDE_SESSION_ID"):
+        sid = os.getenv(key, "").strip()
+        if sid:
+            return dict(agent_id=agent, session_id=sid, session_source=key)
+    return dict(agent_id=agent, session_id=f"proc-{os.getpid()}", session_source="generated")
 
-
-def _record_session(root: Path, ident: dict) -> None:
+def _record_session(root, ident):
     if aw_core.is_subagent():
-        # 子 agent 继承父环境（AW_SUBAGENT 不会注入）：不覆盖槽位的会话记录与映射。
         return
-    path = root / STATE_DIR / "sessions" / ("%s.json" % ident["agent_id"])
+    path = state(root, "sessions", ident["agent_id"])
     old = read_json(path, {})
-    sid = ident["session_id"]
-    source = ident["session_source"]
-    if source == "generated" and old.get("session_id") and old.get("session_source") != "generated":
-        sid = old["session_id"]
-        source = old.get("session_source") or source
-    record = {
-        "agent_id": ident["agent_id"],
-        "session_id": sid,
-        "session_source": source,
-        "started_at": old.get("started_at") or _now(),
-        "last_seen": _now(),
-        "pid": os.getpid(),
-        "pid_started_at": _process_start(os.getpid()),
-        "role": os.environ.get("AW_ROLE", ""),
-        "host": os.uname().nodename if hasattr(os, "uname") else os.environ.get("COMPUTERNAME", ""),
-    }
+    record = dict(ident)
+    if ident["session_source"] == "generated" and old.get("session_id") and old.get("session_source") != "generated":
+        record.update(session_id=old["session_id"], session_source=old.get("session_source") or "generated")
+    pid = os.getpid()
+    host = os.uname().nodename if hasattr(os, "uname") else os.getenv("COMPUTERNAME", "")
+    record.update(started_at=old.get("started_at") or now(), last_seen=now(), pid=pid,
+                  pid_started_at=_process_start(pid), role=os.getenv("AW_ROLE", ""), host=host)
     write_json(path, record)
     _write_session_map(root, record)
 
-
-
-def _by_session_path(root: Path, session_id: str) -> Path:
-    return aw_core.session_index_path(root, session_id)
-
-
-def _write_session_map(root: Path, record: dict) -> None:
-    """写 agent→session 权威映射和 session→agent 反向映射。失败只 warn。"""
-    source = str(record.get("session_source") or "")
-    if source in ("generated", "mcp"):
-        return
-    sid = str(record.get("session_id") or "").strip()
-    if not sid or sid.startswith("proc-"):
-        return
-    agent = str(record.get("agent_id") or "")
-    if not agent:
-        return
-    map_path = root / STATE_DIR / "sessions" / ("%s.map.json" % agent)
-    by_path = _by_session_path(root, sid)
-    old = read_json(map_path, {})
-    if old.get("session_id") == sid and old.get("map_version") == 2 and by_path.exists():
-        try:
-            age = (_dt.datetime.now().astimezone()
-                   - _dt.datetime.fromisoformat(old.get("updated_at", ""))).total_seconds()
-            if age < 60:
-                return
-        except ValueError:
-            pass
-    owner = ""
-    if by_path.exists():
-        owner = str(read_json(by_path, {}).get("agent_id") or "").strip()
-    authoritative = not owner or owner == agent
-    sessions = old.get("sessions") if isinstance(old.get("sessions"), list) else []
-    sessions = [s for s in sessions if isinstance(s, dict) and s.get("session_id") != sid]
-    sessions.append({"session_id": sid, "source": source, "at": _now()})
-    sessions = sessions[-8:]
-    data = {
-        "agent_id": agent,
-        "session_id": sid,
-        "session_source": source,
-        "session_authoritative": authoritative,
-        "sessions": sessions,
-        "host": record.get("host", ""),
-        "cwd": str(Path.cwd()),
-        "pid": 0,
-        "updated_at": _now(),
-        "map_version": 2,
-    }
+def _write_session_map(root, row):
+    sid = str(row.get("session_id") or "").strip()
+    agent = str(row.get("agent_id") or "")
+    source = str(row.get("session_source") or "")
+    if source in ("generated", "mcp") or not agent or not sid or sid.startswith("proc-"): return
+    path = state(root, "sessions", agent + ".map")
+    reverse = aw_core.session_index_path(root, sid)
+    old = read_json(path, {})
+    if old.get("session_id") == sid and old.get("map_version") == 2 and reverse.exists():
+        with suppress(ValueError):
+            stamp = dt.datetime.fromisoformat(old.get("updated_at", ""))
+            if (dt.datetime.now().astimezone() - stamp).total_seconds() < 60: return
+    owner = str(read_json(reverse, {}).get("agent_id") or "").strip()
+    entry = dict(session_id=sid, source=source)
+    hist = old.get("sessions")
+    hist = [s for s in hist if isinstance(s, dict) and s.get("session_id") != sid] if isinstance(hist, list) else []
+    hist.append(dict(entry, at=now()))
+    authoritative = owner in ("", agent)
+    data = dict(agent_id=agent, session_id=sid, session_source=source, session_authoritative=authoritative,
+                sessions=hist[-8:], host=row.get("host", ""), cwd=str(Path.cwd()), pid=0, updated_at=now(), map_version=2)
     try:
-        write_json(map_path, data)
-        if authoritative:
-            write_json(by_path, {
-                "session_id": sid, "agent_id": agent, "source": source,
-                "updated_at": _now(),
-            })
-        else:
-            print("warn: session %s 已属于 %s，%s 的映射标记为非权威"
-                  % (sid, owner, agent), file=sys.stderr)
+        write_json(path, data)
+        if authoritative: write_json(reverse, dict(entry, agent_id=agent, updated_at=now()))
+        else: warn(f"warn: session {sid} 已属于 {owner}，{agent} 的映射标记为非权威")
     except OSError as exc:
-        print("warn: 写 session map 失败（不影响命令）: %s" % exc, file=sys.stderr)
+        warn(f"warn: 写 session map 失败（不影响命令）: {exc}")
 
-def _claims(root: Path) -> list[dict]:
-    out = []
-    for path in sorted((root / STATE_DIR / "claims").glob("*.json")):
-        data = read_json(path, None)
-        if isinstance(data, dict) and data.get("req"):
-            data["_path"] = str(path)
-            out.append(data)
-    return out
+def identify(root, args):
+    ident = _identity(args)
+    _record_session(root, ident)
+    return ident
 
-
-def _holding(claims: list[dict], agent: str) -> dict | None:
-    return next((c for c in claims
-                 if c.get("agent_id") == agent and c.get("state") == "active"), None)
+def cmd_whoami(args):
+    reject_subagent("whoami")
+    root, _ = load_config(args)
+    ident = identify(root, args)
+    agent, sid, source = fields(ident, "agent_id", "session_id", "session_source")
+    return say(f"agent_id  : {agent}\nsession   : {sid}\nsource    : {source}\nrepo      : {root}")
 
 
-def _claim_path(root: Path, req: str) -> Path:
-    return root / STATE_DIR / "claims" / ("%s.json" % req)
+QUEUE = STATE_DIR + "/queue.json"
+CLAIM_LOCK = STATE_DIR + "/locks/claims.lock"
 
+def queue(root):
+    rows = read_json(root / QUEUE, [])
+    return rows if isinstance(rows, list) else []
 
-def _queue(root: Path) -> list[dict]:
-    data = read_json(root / STATE_DIR / "queue.json", [])
-    return data if isinstance(data, list) else []
+def requirement(value):
+    req = value.strip().upper()
+    if not REQ_RE.match(req): raise ToolError(REQ_FORMAT_HINT, 2)
+    return req
 
+def claims(root):
+    return (row for _, row in records(root / STATE_DIR / "claims", True) if row.get("req"))
 
-def _save_queue(root: Path, queue: list[dict]) -> None:
-    write_json(root / STATE_DIR / "queue.json", queue)
+def cmd_queue(args):
+    reject_subagent("queue")
+    root, _ = load_config(args)
+    if args.action == "list":
+        rows = queue(root)
+        for row in rows:
+            print("%s\t%s\t%s" % fields(row, "req", "title", "added_at", default=""))
+        return 0 if rows else say("（队列为空）")
+    req = requirement(args.req)
+    with FileLock(root / CLAIM_LOCK):
+        rows = queue(root)
+        if any(q.get("req") == req for q in rows): return say(f"ALREADY_QUEUED {req}", 3)
+        rows.append(dict(req=req, title=args.title or "", added_at=now()))
+        write_json(root / QUEUE, rows)
+    return say(f"QUEUED {req}")
 
+def has_branch(code, branch):
+    return not git_at(code, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}").returncode
 
-def _resolve_base(cfg: dict) -> str:
-    proc = git("rev-parse", "--verify", cfg["base_branch"], cwd=cfg["code_root"], check=False)
-    if proc.returncode != 0:
-        raise ToolError("base_branch 不存在: %s" % cfg["base_branch"], 2)
-    return proc.stdout.strip()
+def current_branch(wt):
+    return git_at(wt, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
 
+def add_tree(code, *args):
+    p = git_at(code, "worktree", "add", *args, timeout=120)
+    return (p.stderr or p.stdout or "").strip() if p.returncode else None
 
-def _create_claim(root: Path, cfg: dict, ident: dict, req: str, title: str = "") -> dict:
-    base_sha = _resolve_base(cfg)
-    branch = "%s%s" % (cfg["branch_prefix"], req)
-    worktree = str(Path(cfg["worktree_root"]) / req)
-    claim = {
-        "req": req,
-        "title": title,
-        "agent_id": ident["agent_id"],
-        "session_id": ident["session_id"],
-        "session_source": ident["session_source"],
-        "branch": branch,
-        "worktree": worktree,
-        "base_branch": cfg["base_branch"],
-        "base_sha": base_sha,
-        "state": "active",
-        "claimed_at": _now(),
-    }
-    write_json(_claim_path(root, req), claim)
-    return claim
-
-
-def _finish_claim(root: Path, cfg: dict, claim: dict) -> None:
-    code = Path(cfg["code_root"])
-    worktree = Path(claim["worktree"])
-    branch = claim["branch"]
-    if worktree.exists():
-        _rollback_claim(root, claim)
-        raise ToolError("worktree 已存在: %s" % worktree, 3)
-    proc = git("show-ref", "--verify", "--quiet", "refs/heads/%s" % branch,
-               cwd=code, check=False)
-    if proc.returncode == 0:
-        _rollback_claim(root, claim)
-        raise ToolError("分支已存在: %s" % branch, 3)
-    worktree.parent.mkdir(parents=True, exist_ok=True)
-    proc = git("worktree", "add", "-b", branch, str(worktree), cfg["base_branch"],
-               cwd=code, check=False, timeout=120)
-    if proc.returncode != 0:
-        _rollback_claim(root, claim)
-        detail = (proc.stderr or proc.stdout or "").strip()
-        raise ToolError("CLAIM_FAILED 创建 worktree 失败: %s" % detail, 1)
-
-
-def _rollback_claim(root: Path, claim: dict) -> None:
-    try:
-        _claim_path(root, claim["req"]).unlink(missing_ok=True)
-    except OSError:
-        pass
-    queue = _queue(root)
-    if not any(q.get("req") == claim["req"] for q in queue):
-        queue.append({"req": claim["req"], "title": claim.get("title", ""), "added_at": _now()})
-        _save_queue(root, queue)
-
-
-def _claim_next(root: Path, cfg: dict, ident: dict) -> int:
-    with FileLock(root / STATE_DIR / "locks" / "claims.lock"):
-        claims = _claims(root)
-        mine = _holding(claims, ident["agent_id"])
-        if mine:
-            print("ALREADY_HOLDING %s" % mine["req"])
-            return 3
-        queue = _queue(root)
-        taken = {c["req"] for c in claims if c.get("state") == "active"}
-        candidate = next((q for q in queue if q.get("req") not in taken), None)
-        if not candidate:
-            print("QUEUE_EMPTY")
-            return 3
-        req = candidate["req"]
-        claim = _create_claim(root, cfg, ident, req, candidate.get("title", ""))
-        _save_queue(root, [q for q in queue if q.get("req") != req])
-    _finish_claim(root, cfg, claim)
-    print("CLAIMED %s" % req)
-    return 0
-
-
-def _claim_take(root: Path, cfg: dict, ident: dict, req: str) -> int:
-    req = req.strip().upper()
-    if not REQ_RE.match(req):
-        raise ToolError(REQ_FORMAT_HINT, 2)
-    with FileLock(root / STATE_DIR / "locks" / "claims.lock"):
-        claims = _claims(root)
-        mine = _holding(claims, ident["agent_id"])
-        if mine:
-            print("ALREADY_HOLDING %s" % mine["req"])
-            return 3
-        existing = next((c for c in claims
-                         if c.get("req") == req and c.get("state") == "active"), None)
-        if existing:
-            print("TAKEN_BY %s" % existing.get("agent_id", "?"))
-            return 3
-        queue = _queue(root)
-        title = next((q.get("title", "") for q in queue if q.get("req") == req), "")
-        claim = _create_claim(root, cfg, ident, req, title)
-        _save_queue(root, [q for q in queue if q.get("req") != req])
-    _finish_claim(root, cfg, claim)
-    print("CLAIMED %s" % req)
-    return 0
-
-
-def _claim_adopt(root: Path, cfg: dict, ident: dict, req: str, branch: str = "") -> int:
-    req = req.strip().upper()
-    if not REQ_RE.match(req):
-        raise ToolError(REQ_FORMAT_HINT, 2)
-    branch = (branch or ("%s%s" % (cfg["branch_prefix"], req))).strip()
-    code = Path(cfg["code_root"])
-    worktree = Path(cfg["worktree_root"]) / req
-    with FileLock(root / STATE_DIR / "locks" / "claims.lock"):
-        claims = _claims(root)
-        mine = _holding(claims, ident["agent_id"])
-        if mine:
-            print("ALREADY_HOLDING %s" % mine["req"])
-            return 3
-        existing = next((c for c in claims
-                         if c.get("req") == req and c.get("state") == "active"), None)
-        if existing:
-            print("TAKEN_BY %s" % existing.get("agent_id", "?"))
-            return 3
-        if git("show-ref", "--verify", "--quiet", "refs/heads/%s" % branch,
-               cwd=code, check=False).returncode != 0:
-            print("BRANCH_NOT_FOUND %s" % branch)
-            return 3
-        if worktree.exists():
-            actual = git("rev-parse", "--abbrev-ref", "HEAD", cwd=worktree, check=False).stdout.strip()
-            if actual != branch:
-                print("WORKTREE_BRANCH_MISMATCH %s: claim=%s actual=%s" % (req, branch, actual))
-                return 3
+def pick_claim(root, cfg, ident, args):
+    mode = args.action
+    req = None if mode == "next" else requirement(args.req)
+    adopt = mode == "adopt"
+    code, base = Path(cfg["code_root"]), cfg["base_branch"]
+    with FileLock(root / CLAIM_LOCK):
+        active = {}
+        for c in claims(root):
+            if c.get("state") != "active": continue
+            if c.get("agent_id") == ident["agent_id"]: return say(f"ALREADY_HOLDING {c['req']}", 3)
+            active.setdefault(c["req"], c)
+        if req in active: return say(f"TAKEN_BY {active[req].get('agent_id', '?')}", 3)
+        rows = queue(root)
+        if req is None:
+            entry = next((q for q in rows if q.get("req") not in active), None)
+            if not entry: return say("QUEUE_EMPTY", 3)
+            req = entry["req"]
         else:
-            worktree.parent.mkdir(parents=True, exist_ok=True)
-            proc = git("worktree", "add", str(worktree), branch, cwd=code, check=False, timeout=120)
-            if proc.returncode != 0:
-                detail = (proc.stderr or proc.stdout or "").strip()
-                raise ToolError("ADOPT_FAILED 创建 worktree 失败: %s" % detail, 1)
-        claim = {
-            "req": req,
-            "title": next((q.get("title", "") for q in _queue(root) if q.get("req") == req), ""),
-            "agent_id": ident["agent_id"],
-            "session_id": ident["session_id"],
-            "session_source": ident["session_source"],
-            "branch": branch,
-            "worktree": str(worktree),
-            "base_branch": cfg["base_branch"],
-            "base_sha": _resolve_base(cfg),
-            "state": "active",
-            "adopted": True,
-            "claimed_at": _now(),
-        }
-        write_json(_claim_path(root, req), claim)
-        _save_queue(root, [q for q in _queue(root) if q.get("req") != req])
-    print("ADOPTED %s %s" % (req, branch))
-    return 0
+            entry = next((q for q in rows if q.get("req") == req), {})
+        branch = f"{cfg['branch_prefix']}{req}"
+        wt = Path(cfg["worktree_root"]) / req
+        if adopt:
+            branch = (args.branch or branch).strip()
+            if not has_branch(code, branch): return say(f"BRANCH_NOT_FOUND {branch}", 3)
+            if wt.exists():
+                actual = current_branch(wt)
+                if actual != branch: return say(f"WORKTREE_BRANCH_MISMATCH {req}: claim={branch} actual={actual}", 3)
+            else:
+                wt.parent.mkdir(parents=True, exist_ok=True)
+                err = add_tree(code, str(wt), branch)
+                if err is not None: raise ToolError(f"ADOPT_FAILED 创建 worktree 失败: {err}", 1)
+        title = entry.get("title", "")
+        claim = dict(req=req, title=title, **ident, branch=branch, worktree=str(wt), base_branch=base,
+                     base_sha=base_sha(code, base), state="active", claimed_at=now())
+        if adopt: claim["adopted"] = True
+        path = state(root, "claims", req)
+        write_json(path, claim)
+        write_json(root / QUEUE, [q for q in rows if q.get("req") != req])
+    if adopt: return say(f"ADOPTED {req} {branch}")
+    if wt.exists(): error = ToolError(f"worktree 已存在: {wt}", 3)
+    elif has_branch(code, branch): error = ToolError(f"分支已存在: {branch}", 3)
+    else:
+        wt.parent.mkdir(parents=True, exist_ok=True)
+        err = add_tree(code, "-b", branch, str(wt), base)
+        if err is None: return say(f"CLAIMED {req}")
+        error = ToolError(f"CLAIM_FAILED 创建 worktree 失败: {err}", 1)
+    with suppress(OSError): path.unlink(missing_ok=True)
+    rows = queue(root)
+    if not any(q.get("req") == req for q in rows):
+        rows.append(dict(req=req, title=title, added_at=now()))
+        write_json(root / QUEUE, rows)
+    raise error
 
-
-def _claim_release(root: Path, cfg: dict, ident: dict, req: str,
-                   force: bool = False, remove_worktree: bool = False) -> int:
-    req = req.strip().upper()
-    claim = read_json(_claim_path(root, req), None)
-    if not isinstance(claim, dict):
-        print("NOT_CLAIMED %s" % req)
-        return 3
-    if claim.get("agent_id") != ident["agent_id"] and not force:
-        print("NOT_YOURS %s（属于 %s）" % (req, claim.get("agent_id")))
-        return 3
-    with FileLock(root / STATE_DIR / "locks" / "claims.lock"):
-        claim["state"] = "released"
-        claim["released_at"] = _now()
-        archive = root / STATE_DIR / "archive"
-        archive.mkdir(parents=True, exist_ok=True)
-        stamp = _dt.datetime.now().strftime("%Y%m%d%H%M%S")
-        write_json(archive / ("%s-%s.json" % (req, stamp)), claim)
-        _claim_path(root, req).unlink(missing_ok=True)
-    if remove_worktree:
+def release(root, cfg, ident, args):
+    req = args.req.strip().upper()
+    path = state(root, "claims", req)
+    claim = read_json(path, None)
+    if not isinstance(claim, dict): return say(f"NOT_CLAIMED {req}", 3)
+    owner = claim.get("agent_id")
+    if owner != ident["agent_id"] and not args.force: return say(f"NOT_YOURS {req}（属于 {owner}）", 3)
+    with FileLock(root / CLAIM_LOCK):
+        claim.update(state="released", released_at=now())
+        write_json(state(root, "archive", f"{req}-{dt.datetime.now():%Y%m%d%H%M%S}"), claim)
+        path.unlink(missing_ok=True)
+    if args.remove_worktree:
         wt = Path(claim["worktree"])
         if wt.exists():
-            dirty = git("status", "--porcelain", cwd=wt, check=False).stdout.strip()
-            if dirty and not force:
-                print("RELEASED %s（worktree 有未提交改动，已保留）" % req)
-                return 0
-            git("worktree", "remove", str(wt), cwd=cfg["code_root"], check=False)
-    print("RELEASED %s" % req)
+            if git_at(wt, "status", "--porcelain").stdout.strip() and not args.force:
+                return say(f"RELEASED {req}（worktree 有未提交改动，已保留）")
+            git_at(cfg["code_root"], "worktree", "remove", str(wt))
+    return say(f"RELEASED {req}")
+
+def claim_list(rows):
+    if not rows: return say("（无认领）")
+    table = [("REQ", "agent", "state", "branch", "worktree")]
+    table.extend(fields(c, "req", "agent_id", "state", "branch", "worktree", default="-") for c in rows)
+    widths = [max(len(str(cell)) for cell in col) for col in zip(*table)]
+    for row in table:
+        print("  ".join(str(cell).ljust(width) for cell, width in zip(row, widths)))
     return 0
 
-
-def _claim_list(root: Path) -> int:
-    claims = _claims(root)
-    if not claims:
-        print("（无认领）")
-        return 0
-    rows = [["REQ", "agent", "state", "branch", "worktree"]]
-    for c in claims:
-        rows.append([c["req"], c.get("agent_id", "-"), c.get("state", "-"),
-                     c.get("branch", "-"), c.get("worktree", "-")])
-    widths = [max(len(str(r[i])) for r in rows) for i in range(len(rows[0]))]
-    for row in rows:
-        print("  ".join(str(v).ljust(widths[i]) for i, v in enumerate(row)))
-    return 0
-
-
-def _claim_doctor(root: Path, cfg: dict) -> int:
-    claims = _claims(root)
-    problems = []
-    by_agent = {}
-    for c in claims:
-        if c.get("state") != "active":
-            continue
-        by_agent.setdefault(c.get("agent_id", "?"), []).append(c)
-        wt = Path(c.get("worktree", ""))
+def doctor(rows, worktree_root):
+    agents, active, problems = {}, set(), []
+    for c in rows:
+        if c.get("state") != "active": continue
+        req, wt = c["req"], Path(c.get("worktree", ""))
+        active.add(req)
+        agents.setdefault(c.get("agent_id", "?"), []).append(req)
         if not wt.is_dir():
-            problems.append("[missing-worktree] %s %s" % (c["req"], wt))
-            continue
-        branch = git("rev-parse", "--abbrev-ref", "HEAD", cwd=wt, check=False).stdout.strip()
-        if branch and c.get("branch") and branch != c["branch"]:
-            problems.append("[branch-mismatch] %s: claim=%s actual=%s"
-                            % (c["req"], c["branch"], branch))
-    for agent, items in by_agent.items():
-        if len(items) > 1:
-            problems.append("[multi-claim] %s: %s" %
-                            (agent, ", ".join(c["req"] for c in items)))
-    active_names = {c["req"] for c in claims if c.get("state") == "active"}
-    wt_root = Path(cfg["worktree_root"])
-    if wt_root.is_dir():
-        for p in wt_root.iterdir():
-            if p.is_dir() and REQ_RE.match(p.name) and p.name not in active_names:
-                problems.append("[orphan-worktree] %s" % p)
-    if not problems:
-        print("OK 没有发现问题（%d 个认领）" % len(claims))
-        return 0
-    for item in problems:
-        print(item)
-    return 1
+            problems.append(f"[missing-worktree] {req} {wt}")
+        else:
+            branch = current_branch(wt)
+            if branch and c.get("branch") and branch != c["branch"]:
+                problems.append(f"[branch-mismatch] {req}: claim={c['branch']} actual={branch}")
+    problems.extend(f"[multi-claim] {a}: {', '.join(reqs)}" for a, reqs in agents.items() if len(reqs) > 1)
+    if worktree_root.is_dir():
+        problems.extend(f"[orphan-worktree] {p}" for p in worktree_root.iterdir()
+                        if p.is_dir() and REQ_RE.match(p.name) and p.name not in active)
+    return say("\n".join(problems), 1) if problems else say(f"OK 没有发现问题（{len(rows)} 个认领）")
 
-
-
-def _process_start(pid: int) -> str:
-    """返回进程创建时间（ISO 8601），用于识别 PID 复用；取不到返回空。"""
-    if not pid or pid <= 0:
-        return ""
-    if os.name == "nt":
-        try:
-            import ctypes
-            from ctypes import wintypes
-
-            class FILETIME(ctypes.Structure):
-                _fields_ = [("dwLowDateTime", wintypes.DWORD),
-                            ("dwHighDateTime", wintypes.DWORD)]
-
-            handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, int(pid))
-            if not handle:
-                return ""
-            try:
-                created = FILETIME()
-                exit_t = FILETIME()
-                kernel = FILETIME()
-                user = FILETIME()
-                ok = ctypes.windll.kernel32.GetProcessTimes(
-                    handle, ctypes.byref(created), ctypes.byref(exit_t),
-                    ctypes.byref(kernel), ctypes.byref(user))
-                if not ok:
-                    return ""
-                ticks = (created.dwHighDateTime << 32) | created.dwLowDateTime
-                seconds = (ticks - 116444736000000000) / 10_000_000
-                return _dt.datetime.fromtimestamp(seconds, _dt.timezone.utc).isoformat(timespec="seconds")
-            finally:
-                ctypes.windll.kernel32.CloseHandle(handle)
-        except Exception:
-            return ""
-    try:
-        stat = Path("/proc/%d/stat" % pid).read_text(encoding="utf-8")
-        parts = stat.split()
-        start_ticks = int(parts[21])
-        btime = None
-        for line in Path("/proc/stat").read_text(encoding="utf-8").splitlines():
-            if line.startswith("btime "):
-                btime = int(line.split()[1])
-                break
-        if btime is None:
-            return ""
-        hz = os.sysconf(os.sysconf_names.get("SC_CLK_TCK", "SC_CLK_TCK"))
-        seconds = btime + start_ticks / float(hz)
-        return _dt.datetime.fromtimestamp(seconds, _dt.timezone.utc).isoformat(timespec="seconds")
-    except (OSError, ValueError, IndexError):
-        return ""
-
-
-def _same_start(a: str, b: str, tolerance: int = 5) -> bool:
-    if not a or not b:
-        return True
-    try:
-        ta = _dt.datetime.fromisoformat(a.replace("Z", "+00:00"))
-        tb = _dt.datetime.fromisoformat(b.replace("Z", "+00:00"))
-        return abs((ta - tb).total_seconds()) <= tolerance
-    except ValueError:
-        return True
-
-
-def _presence_path(root: Path, agent: str) -> Path:
-    return root / STATE_DIR / "presence" / ("%s.json" % agent)
-
-
-def _session_alive(record: dict) -> bool:
-    pid = int(record.get("pid") or 0)
-    if not _pid_alive(pid):
-        return False
-    recorded = str(record.get("pid_started_at") or "")
-    actual = _process_start(pid)
-    if recorded and actual and not _same_start(recorded, actual):
-        return False
-    return True
-
-
-def _update_presence(root: Path) -> None:
-    folder = root / STATE_DIR / "sessions"
-    if not folder.is_dir():
-        return
-    for path in folder.glob("*.json"):
-        if path.name.endswith(".map.json"):
-            continue
-        record = read_json(path, None)
-        if not isinstance(record, dict) or not record.get("agent_id"):
-            continue
-        agent = str(record["agent_id"])
-        alive = _session_alive(record)
-        prev = read_json(_presence_path(root, agent), {})
-        status = "online" if alive else "offline"
-        if prev.get("status") == status and not alive:
-            continue
-        write_json(_presence_path(root, agent), {
-            "agent": agent,
-            "role": record.get("role", ""),
-            "status": status,
-            "session": record.get("session_id", ""),
-            "host": record.get("host", ""),
-            "pid": record.get("pid", 0),
-            "pid_started_at": record.get("pid_started_at", ""),
-            "last_seen": record.get("last_seen", ""),
-            "updated_at": _now(),
-            "ttl_s": 90,
-        })
-
-
-
-def _normalize_remote(url: str) -> str:
-    """把 git remote 归一成 host/owner/repo；本地路径返回空。"""
-    text = (url or "").strip()
-    if not text or text.startswith("file://") or text.startswith("/") or re.match(r"^[A-Za-z]:[\\/]", text):
-        return ""
-    scheme = ""
-    port = None
-    path = ""
-    if "://" in text:
-        try:
-            parsed = urlparse(text)
-        except ValueError:
-            return ""
-        scheme = (parsed.scheme or "").lower()
-        host = (parsed.hostname or "").lower()
-        try:
-            port = parsed.port
-        except ValueError:
-            port = None
-        path = parsed.path or ""
-    else:
-        match = re.match(r"^(?:[^@/]+@)?([^:/]+):(.+)$", text)
-        if not match:
-            return ""
-        host = match.group(1).lower()
-        path = match.group(2)
-    if port and not (scheme == "https" and port == 443) and not (scheme == "http" and port == 80) and not (scheme in ("ssh", "git+ssh") and port == 22):
-        host = "%s:%d" % (host, port)
-    path = path.strip("/")
-    if path.endswith(".git"):
-        path = path[:-4]
-    if not host or not path:
-        return ""
-    return host + "/" + path
-
-
-def _project_identity(code_root: Path) -> dict:
-    if not code_root.is_dir():
-        raise ToolError("code_root 不存在: %s" % code_root, 2)
-    return aw_core.project_identity(code_root, ToolError, 2)
-
-
-def cmd_project(args) -> int:
-    _root, cfg = load_config(args)
-    info = _project_identity(Path(cfg["code_root"]))
-    action = args.action
-    if action == "id":
-        print(info["project_id"])
-        return 0
-    if action == "alias":
-        print(info["project_alias"])
-        return 0
-    if action == "check":
-        configured = str(cfg.get("project_id") or "").strip()
-        if not configured:
-            print("PROJECT_MISSING config.project_id")
-            return 1
-        if configured != info["project_id"]:
-            print("PROJECT_MISMATCH config=%s current=%s" % (configured, info["project_id"]))
-            return 1
-        print("PROJECT_OK %s %s" % (info["project_id"], info["project_alias"]))
-        return 0
-    raise ToolError("未知 project 操作: %s" % action, 2)
-
-def _active_presence(root: Path) -> list[dict]:
-    _update_presence(root)
-    folder = root / STATE_DIR / "presence"
-    rows = []
-    for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
-        data = read_json(path, None)
-        if isinstance(data, dict) and data.get("status") == "online":
-            rows.append(data)
-    return rows
-
-
-def cmd_presence(args) -> int:
-    root, _cfg = load_config(args)
-    _update_presence(root)
-    folder = root / STATE_DIR / "presence"
-    rows = []
-    for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
-        data = read_json(path, None)
-        if isinstance(data, dict):
-            rows.append(data)
-    if args.json:
-        print(json.dumps(rows, ensure_ascii=False, indent=2))
-        return 0
-    if not rows:
-        print("（无 presence）")
-        return 0
-    for row in rows:
-        print("%s\t%s\t%s\tpid=%s\t%s" % (
-            row.get("agent", ""), row.get("role", ""), row.get("status", ""),
-            row.get("pid", ""), row.get("updated_at", "")))
-    return 0
-
-def cmd_init(args) -> int:
-    root = Path(args.root).expanduser().resolve()
-    code = Path(args.code_root).expanduser().resolve()
-    docs = Path(args.docs_root).expanduser().resolve()
-    if not code.is_dir():
-        raise ToolError("code_root 不存在: %s" % code, 2)
-    if not docs.is_dir():
-        raise ToolError("docs_root 不存在: %s" % docs, 2)
-    proc = git("rev-parse", "--show-toplevel", cwd=code, check=False)
-    if proc.returncode != 0:
-        raise ToolError("code_root 不是 git 仓库: %s" % code, 2)
-    top = Path(proc.stdout.strip()).resolve()
-    if top != code:
-        raise ToolError("code_root 必须是 git 仓库根: %s" % top, 2)
-    proc = git("rev-parse", "--verify", args.base_branch, cwd=code, check=False)
-    if proc.returncode != 0:
-        raise ToolError("base_branch 不存在: %s" % args.base_branch, 2)
-    state = root / STATE_DIR
-    if (state / "config.json").exists():
-        raise ToolError("已经初始化: %s" % (state / "config.json"), 2)
-    for name in ("claims", "sessions", "locks", "archive"):
-        (state / name).mkdir(parents=True, exist_ok=True)
-    if args.worktree_root:
-        wt_value = Path(args.worktree_root).expanduser()
-        worktree_root = wt_value.resolve() if wt_value.is_absolute() else (root / wt_value).resolve()
-    else:
-        worktree_root = (root / "worktrees").resolve()
-    worktree_root.mkdir(parents=True, exist_ok=True)
-    project = _project_identity(code)
-    mqtt = {"enabled": False}
-    if args.mqtt_host.strip():
-        mqtt = {
-            "enabled": True,
-            "host": args.mqtt_host.strip(),
-            "port": args.mqtt_port,
-            "tls": not args.mqtt_no_tls,
-            "ca_file": args.mqtt_ca.strip(),
-            "username": args.mqtt_username.strip(),
-            "password_env": "AW_MQTT_PASSWORD",
-            "client_id": args.mqtt_client_id.strip(),
-            "keepalive": 30,
-            "topic_prefix": "aw/v1",
-        }
-    config = {
-        "profile": "single",
-        "version": 1,
-        "code_root": str(code),
-        "project_id": project["project_id"],
-        "project_alias": project["project_alias"],
-        "project_source": project["project_source"],
-        "docs_root": str(docs),
-        "base_branch": args.base_branch,
-        "worktree_root": str(worktree_root),
-        "branch_prefix": args.branch_prefix,
-        "demand_dir": args.demand_dir,
-        "transport": {
-            "mode": args.transport,
-            "audit_bus": True,
-            "bus": {"enabled": True, "branch": "bus", "push": True, "poll_seconds": 30},
-        },
-        "mqtt": mqtt,
-    }
-    write_json(state / "config.json", config)
-    if not (state / "queue.json").exists():
-        write_json(state / "queue.json", [])
-    print("INITIALIZED %s" % root)
-    return 0
-
-
-HANDOFF_VERSION = 1
-
-
-def _handoff_path(root: Path, agent: str) -> Path:
-    return root / STATE_DIR / "handoff" / ("%s.json" % agent)
-
-
-def _handoff_message(msg: dict, status: str) -> dict:
-    fields = ("id", "from", "to", "at", "type", "expect", "subject", "ref", "thread")
-    row = {k: msg.get(k) for k in fields if msg.get(k)}
-    row["status"] = status
-    return row
-
-
-def _collect_handoff(root: Path, ident: dict) -> dict:
-    """只读收集交接状态；不推进已读。"""
-    agent = ident["agent_id"]
-    messages = _messages(root, agent)
-    read = _read_ids(root, agent)
-    answered = {m.get("re") for m in messages if m.get("re")}
-    unread_ids = {str(m.get("id")) for m in messages
-                  if m.get("id") and str(m.get("id")) not in read}
-    pending_ids = {
-        str(m.get("id")) for m in messages
-        if m.get("id") and m.get("from") != agent
-        and m.get("expect") in ("ack", "reply")
-        and str(m.get("id")) not in answered
-    }
-    rows = []
-    for m in messages:
-        mid = str(m.get("id") or "")
-        if not mid:
-            continue
-        flags = []
-        if mid in unread_ids:
-            flags.append("unread")
-        if mid in pending_ids:
-            flags.append("pending")
-        if flags:
-            rows.append(_handoff_message(m, "+".join(flags)))
-    rows.sort(key=lambda m: (m.get("at", ""), m.get("id", "")))
-
-    claims = [c for c in _claims(root) if c.get("agent_id") == agent]
-    claim = claims[0] if claims else None
-    public_claim = ({k: v for k, v in claim.items() if k != "_path"}
-                    if claim else None)
-    sess = read_json(root / STATE_DIR / "sessions" / ("%s.json" % agent), {})
-    return {
-        "version": HANDOFF_VERSION,
-        "agent_id": agent,
-        "from_session_id": ident["session_id"],
-        "created_at": _now(),
-        "cwd": str(Path.cwd()),
-        "claim": public_claim,
-        "current_req": (public_claim or {}).get("req", ""),
-        "unread_ids": sorted(unread_ids),
-        "pending_ids": sorted(pending_ids),
-        "unresolved": rows,
-        "session": sess,
-    }
-
-
-def _reset_wake_seen_to_read(root: Path, agent: str) -> None:
-    """让未读消息重新可被唤醒，已读消息不重复叫。"""
-    write_json(_wake_seen_path(root, agent), {
-        "ids": sorted(_read_ids(root, agent))[-2000:],
-    })
-
-
-def cmd_handoff(args) -> int:
-    _reject_subagent("handoff")
-    root, _cfg = load_config(args)
-    ident = _identity(args)
-    _record_session(root, ident)
-    data = _collect_handoff(root, ident)
-    data["reason"] = getattr(args, "note", "") or ""
-    data["next_step"] = getattr(args, "next_step", "") or ""
-    path = _handoff_path(root, ident["agent_id"])
-    write_json(path, data)
-
-    sess_path = root / STATE_DIR / "sessions" / ("%s.json" % ident["agent_id"])
-    sess = read_json(sess_path, {})
-    if sess:
-        sess.update({"status": "offline", "pid": 0,
-                     "ended_at": _now(), "handoff_at": _now()})
-        write_json(sess_path, sess)
-    _reset_wake_seen_to_read(root, ident["agent_id"])
-    _update_presence(root)
-
-    if getattr(args, "json", False):
-        print(json.dumps(data, ensure_ascii=False, indent=2))
-    else:
-        print("HANDOFF %s" % ident["agent_id"])
-        print("  file      : %s" % path)
-        print("  claim     : %s" % (data["current_req"] or "-"))
-        print("  unresolved: %d（unread %d / pending %d）"
-              % (len(data["unresolved"]), len(data["unread_ids"]),
-                 len(data["pending_ids"])))
-        print("  session   : %s -> offline" % ident["session_id"])
-        print("  next      : 停止本会话；新会话用同一个 AW_AGENT_ID，然后 resume")
-    return 0
-
-
-def cmd_resume(args) -> int:
-    _reject_subagent("resume")
-    root, _cfg = load_config(args)
-    ident = _identity(args)
-    _record_session(root, ident)
-    path = _handoff_path(root, ident["agent_id"])
-    data = read_json(path, None)
-    if not isinstance(data, dict):
-        print("NO_HANDOFF %s（先运行 handoff）" % ident["agent_id"])
-        return 3
-    if data.get("agent_id") and data["agent_id"] != ident["agent_id"]:
-        print("HANDOFF_MISMATCH 文件属于 %s，当前是 %s"
-              % (data["agent_id"], ident["agent_id"]), file=sys.stderr)
-        return 3
-    data["resumed_at"] = _now()
-    data["resumed_session_id"] = ident["session_id"]
-    write_json(path, data)
-    _reset_wake_seen_to_read(root, ident["agent_id"])
-    _update_presence(root)
-
-    if getattr(args, "json", False):
-        print(json.dumps(data, ensure_ascii=False, indent=2))
-    else:
-        claim = data.get("claim") or {}
-        print("RESUMED %s" % ident["agent_id"])
-        print("  session   : %s" % ident["session_id"])
-        print("  claim     : %s" % (claim.get("req") or data.get("current_req") or "-"))
-        print("  unresolved: %d" % len(data.get("unresolved") or []))
-        if data.get("reason"):
-            print("  reason    : %s" % data["reason"])
-        if data.get("next_step"):
-            print("  next step : %s" % data["next_step"])
-        ids = [m.get("id") for m in (data.get("unresolved") or []) if m.get("id")]
-        if ids:
-            print("  messages  : %s" % ", ".join(ids[:10]))
-            print("  next      : msg inbox / msg ack（先别清空未处理消息）")
-    return 0
-
-
-def cmd_whoami(args) -> int:
-    _reject_subagent("whoami")
-    root, _cfg = load_config(args)
-    ident = _identity(args)
-    _record_session(root, ident)
-    print("agent_id  : %s" % ident["agent_id"])
-    print("session   : %s" % ident["session_id"])
-    print("source    : %s" % ident["session_source"])
-    print("repo      : %s" % root)
-    return 0
-
-
-def cmd_queue(args) -> int:
-    _reject_subagent("queue")
-    root, _cfg = load_config(args)
-    action = args.action
-    if action == "add":
-        req = args.req.strip().upper()
-        if not REQ_RE.match(req):
-            raise ToolError(REQ_FORMAT_HINT, 2)
-        with FileLock(root / STATE_DIR / "locks" / "claims.lock"):
-            queue = _queue(root)
-            if any(q.get("req") == req for q in queue):
-                print("ALREADY_QUEUED %s" % req)
-                return 3
-            queue.append({"req": req, "title": args.title or "", "added_at": _now()})
-            _save_queue(root, queue)
-        print("QUEUED %s" % req)
-        return 0
-    if action == "list":
-        queue = _queue(root)
-        if not queue:
-            print("（队列为空）")
-            return 0
-        for q in queue:
-            print("%s\t%s\t%s" % (q.get("req", ""), q.get("title", ""), q.get("added_at", "")))
-        return 0
-    raise ToolError("未知 queue 操作: %s" % action, 2)
-
-
-def cmd_claim(args) -> int:
-    _reject_subagent("claim")
+def cmd_claim(args):
+    reject_subagent("claim")
     root, cfg = load_config(args)
     action = args.action
-    if action == "list":
-        return _claim_list(root)
-    if action == "doctor":
-        return _claim_doctor(root, cfg)
-    ident = _identity(args)
-    _record_session(root, ident)
-    if action == "next":
-        return _claim_next(root, cfg, ident)
-    if action == "take":
-        if not args.req:
-            raise ToolError("用法: claim take REQ-001", 2)
-        return _claim_take(root, cfg, ident, args.req)
-    if action == "adopt":
-        if not args.req:
-            raise ToolError("用法: claim adopt REQ-001 [--branch feature/REQ-001]", 2)
-        return _claim_adopt(root, cfg, ident, args.req, branch=args.branch)
-    if action == "release":
-        if not args.req:
-            raise ToolError("用法: claim release REQ-001", 2)
-        return _claim_release(root, cfg, ident, args.req,
-                              force=args.force, remove_worktree=args.remove_worktree)
-    raise ToolError("未知 claim 操作: %s" % action, 2)
+    if action == "list": return claim_list(list(claims(root)))
+    if action == "doctor": return doctor(list(claims(root)), Path(cfg["worktree_root"]))
+    ident = identify(root, args)
+    if action != "next" and not args.req:
+        extra = " [--branch feature/REQ-001]" if action == "adopt" else ""
+        raise ToolError(f"用法: claim {action} REQ-001{extra}", 2)
+    return (release if action == "release" else pick_claim)(root, cfg, ident, args)
 
 
+TTL = 90
 
-# ---------------------------------------------------------------- local messages
-
-def _safe_agent(value: str) -> str:
-    text = (value or "").strip()
-    if not re.match(r"^[A-Za-z0-9._-]{1,64}$", text):
-        raise ToolError("agent_id 非法: %r" % value, 2)
-    return text
-
-
-def _inbox_dir(root: Path, agent: str) -> Path:
-    return root / STATE_DIR / "inbox" / _safe_agent(agent)
-
-
-def _read_ids(root: Path, agent: str) -> set[str]:
-    data = read_json(root / STATE_DIR / "msg-read" / ("%s.json" % agent), {})
-    return set(str(x) for x in (data.get("ids") or []))
-
-
-def _save_read_ids(root: Path, agent: str, ids: set[str]) -> None:
-    write_json(root / STATE_DIR / "msg-read" / ("%s.json" % agent),
-               {"ids": sorted(ids)[-5000:]})
-
-
-def _messages(root: Path, agent: str) -> list[dict]:
-    folder = _inbox_dir(root, agent)
-    out = []
-    if not folder.is_dir():
-        return out
-    for path in folder.glob("*.json"):
-        data = read_json(path, None)
-        if isinstance(data, dict) and data.get("id"):
-            data["_path"] = str(path)
-            out.append(data)
-    out.sort(key=lambda m: (m.get("at", ""), m.get("id", "")))
-    return out
-
-
-def _unread(root: Path, agent: str) -> list[dict]:
-    read = _read_ids(root, agent)
-    return [m for m in _messages(root, agent) if str(m.get("id")) not in read]
-
-
-def _default_expect(kind: str) -> str:
-    if kind in ("question", "blocker", "handoff"):
-        return "reply"
-    return "none"
-
-
-
-def _bus_branch(cfg: dict) -> str:
-    bus = cfg.get("transport", {}).get("bus", {}) if isinstance(cfg.get("transport"), dict) else {}
-    return str(bus.get("branch") or "bus")
-
-
-def _bus_enabled(cfg: dict) -> bool:
-    trans = cfg.get("transport", {}) if isinstance(cfg.get("transport"), dict) else {}
-    if str(trans.get("mode") or "auto") == "local":
-        return False
-    bus = trans.get("bus", {}) if isinstance(trans.get("bus"), dict) else {}
-    return bool(bus.get("enabled", True))
-
-
-def _git_raw(args: list[str], cwd: Path, data: bytes | None = None,
-             env: dict | None = None) -> subprocess.CompletedProcess:
+def process_query(pid, start=False):
+    import ctypes as c
+    from ctypes.wintypes import FILETIME
+    kernel = c.windll.kernel32
+    handle = kernel.OpenProcess(0x1000, False, int(pid))
+    if not handle: return None
     try:
-        proc = aw_core.run_process(
-            ["git", "-c", "core.quotepath=false", *args],
-            cwd=cwd, input=data, timeout=120, env=env, **_win_no_window(),
-        )
-    except subprocess.TimeoutExpired:
-        raise ToolError("git %s 超时（120s）" % (" ".join(args)), 1)
-    if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout or b"").decode("utf-8", "replace").strip()
-        raise ToolError("git %s 失败: %s" % (" ".join(args), detail), 1)
-    return proc
-
-
-def _bus_write(root: Path, cfg: dict, message: dict) -> str:
-    code = Path(cfg["code_root"])
-    branch = _bus_branch(cfg)
-    ref = "refs/heads/%s" % branch
-    body = json.dumps(message, ensure_ascii=False, indent=2).encode("utf-8")
-    limit = int(cfg.get("transport", {}).get("max_body_bytes", 8 * 1024 * 1024))
-    if len(body) > limit:
-        raise ToolError("消息过大: %d > %d" % (len(body), limit), 2)
-    parent = git("rev-parse", "--verify", ref, cwd=code, check=False)
-    parent_sha = parent.stdout.strip() if parent.returncode == 0 else ""
-    index = root / STATE_DIR / "locks" / ("bus-index-%d-%s" % (os.getpid(), secrets.token_hex(3)))
-    index.parent.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ)
-    env["GIT_INDEX_FILE"] = str(index)
-    try:
-        if parent_sha:
-            _git_raw(["read-tree", parent_sha], code, env=env)
-        else:
-            _git_raw(["read-tree", "--empty"], code, env=env)
-        blob = _git_raw(["hash-object", "-w", "--stdin"], code, data=body).stdout.strip().decode()
-        name = "messages/%s.json" % message["id"]
-        _git_raw(["update-index", "--add", "--cacheinfo", "100644,%s,%s" % (blob, name)], code, env=env)
-        tree = _git_raw(["write-tree"], code, env=env).stdout.strip().decode()
-        cmd = ["-c", "user.name=aw-single", "-c", "user.email=aw-single@local",
-               "commit-tree", tree]
-        if parent_sha:
-            cmd += ["-p", parent_sha]
-        cmd += ["-m", "[aw] %s %s -> %s %s" % (
-            message["id"], message.get("from", ""), ",".join(message.get("to") or []),
-            message.get("type", ""))]
-        commit = _git_raw(cmd, code, env=env).stdout.strip().decode()
-        old = [parent_sha] if parent_sha else []
-        _git_raw(["update-ref", ref, commit, *old], code, env=env)
-        return commit
+        if not start:
+            code = c.c_ulong()
+            return bool(kernel.GetExitCodeProcess(handle, c.byref(code))) and code.value == 259
+        times = [FILETIME() for _ in range(4)]
+        if kernel.GetProcessTimes(handle, *(c.byref(t) for t in times)):
+            t = times[0]
+            return (((t.dwHighDateTime << 32) | t.dwLowDateTime) - 116444736000000000) / 10_000_000
     finally:
-        try:
-            index.unlink()
-        except OSError:
-            pass
+        kernel.CloseHandle(handle)
+
+def _pid_alive(pid):
+    if not pid or pid <= 0: return False
+    if os.name == "nt": return bool(process_query(pid))
+    with suppress(OSError):
+        os.kill(pid, 0)
+        return True
+    return False
+
+def _process_start(pid):
+    if not pid or pid <= 0: return ""
+    stamp = None
+    if os.name == "nt":
+        with suppress(Exception):
+            stamp = process_query(pid, start=True)
+            if stamp is not None:
+                return dt.datetime.fromtimestamp(stamp, dt.timezone.utc).isoformat(timespec="seconds")
+        return ""
+    else:
+        with suppress(OSError, ValueError, IndexError):
+            ticks = int(Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").split()[21])
+            for line in Path("/proc/stat").read_text(encoding="utf-8").splitlines():
+                if line.startswith("btime "):
+                    stamp = int(line.split()[1]) + ticks / os.sysconf("SC_CLK_TCK")
+                    break
+    return "" if stamp is None else dt.datetime.fromtimestamp(stamp, dt.timezone.utc).isoformat(timespec="seconds")
+
+def session_alive(row):
+    pid = int(row.get("pid") or 0)
+    if not _pid_alive(pid): return False
+    a, b = row.get("pid_started_at"), _process_start(pid)
+    if a and b:
+        with suppress(ValueError):
+            start, actual = (dt.datetime.fromisoformat(str(t).replace("Z", "+00:00")) for t in (a, b))
+            return abs((start - actual).total_seconds()) <= 5
+    return True
+
+def _update_presence(root):
+    for path in (root / STATE_DIR / "sessions").glob("*.json"):
+        if path.name.endswith(".map.json"): continue
+        row = read_json(path, None)
+        if not isinstance(row, dict) or not row.get("agent_id"): continue
+        agent = str(row["agent_id"])
+        target = state(root, "presence", agent)
+        status = "online" if session_alive(row) else "offline"
+        if status == "offline" and read_json(target, {}).get("status") == status: continue
+        data = {k: row.get(k, "") for k in ("role", "host", "pid_started_at", "last_seen")}
+        data.update(agent=agent, status=status, session=row.get("session_id", ""), pid=row.get("pid", 0),
+                    updated_at=now(), ttl_s=TTL)
+        write_json(target, data)
+
+def presence(root):
+    _update_presence(root)
+    return (r for _, r in records(root / STATE_DIR / "presence", True))
+
+def cmd_presence(args):
+    rows = list(presence(load_config(args)[0]))
+    if args.json: return say(dump(rows))
+    for r in rows: print("%s\t%s\t%s\tpid=%s\t%s" % fields(r, "agent", "role", "status", "pid", "updated_at", default=""))
+    return 0 if rows else say("（无 presence）")
+
+def cmd_project(args):
+    cfg = load_config(args)[1]
+    info = project(Path(cfg["code_root"]))
+    if args.action != "check": return say(info[f"project_{args.action}"])
+    saved, current = str(cfg.get("project_id") or "").strip(), info["project_id"]
+    if not saved: return say("PROJECT_MISSING config.project_id", 1)
+    if saved != current: return say(f"PROJECT_MISMATCH config={saved} current={current}", 1)
+    return say(f"PROJECT_OK {current} {info['project_alias']}")
+
+def handoff_data(root, ident):
+    agent = ident["agent_id"]
+    inbox, read = messages(root, agent), read_ids(root, agent)
+    answered = {m["re"] for m in inbox if m.get("re")}
+    unread = {str(m["id"]) for m in inbox} - read
+    pending = {str(m["id"]) for m in inbox if m.get("from") != agent
+               and m.get("expect") in ("ack", "reply") and str(m["id"]) not in answered}
+    rows = []
+    fields_to_keep = "id from to at type expect subject ref thread".split()
+    for m in inbox:
+        mid = str(m["id"])
+        flags = [k for k, ids in (("unread", unread), ("pending", pending)) if mid in ids]
+        if flags:
+            row = {k: m[k] for k in fields_to_keep if m.get(k)}
+            rows.append(dict(row, status="+".join(flags)))
+    claim = next((public(c) for c in claims(root) if c.get("agent_id") == agent), None)
+    rows.sort(key=lambda m: (m.get("at", ""), m.get("id", "")))
+    return dict(version=1, agent_id=agent, from_session_id=ident["session_id"], created_at=now(), cwd=str(Path.cwd()),
+                claim=claim, current_req=(claim or {}).get("req", ""), unread_ids=sorted(unread),
+                pending_ids=sorted(pending), unresolved=rows, session=read_json(state(root, "sessions", agent), {}))
+
+def cmd_handoff(args):
+    reject_subagent(args.command)
+    root, _ = load_config(args)
+    ident = identify(root, args)
+    agent, sid = ident["agent_id"], ident["session_id"]
+    path = state(root, "handoff", agent)
+    resume = args.command == "resume"
+    if resume:
+        data = read_json(path, None)
+        if not isinstance(data, dict): return say(f"NO_HANDOFF {agent}（先运行 handoff）", 3)
+        owner = data.get("agent_id")
+        if owner and owner != agent:
+            warn(f"HANDOFF_MISMATCH 文件属于 {owner}，当前是 {agent}")
+            return 3
+        data.update(resumed_at=now(), resumed_session_id=sid)
+    else:
+        data = handoff_data(root, ident)
+        data.update(reason=args.note or "", next_step=args.next_step or "")
+    write_json(path, data)
+    if not resume:
+        sess = state(root, "sessions", agent)
+        row = read_json(sess, {})
+        if row:
+            row.update(status="offline", pid=0, ended_at=now(), handoff_at=now())
+            write_json(sess, row)
+    save_ids(state(root, "wake-seen", agent), read_ids(root, agent), 2000)
+    _update_presence(root)
+    if args.json: return say(dump(data))
+    claim = (data.get("claim") or {}).get("req") or data.get("current_req") or "-"
+    rows = data.get("unresolved") or []
+    if not resume:
+        print(f"HANDOFF {agent}\n  file      : {path}\n  claim     : {claim}")
+        counts = len(rows), len(data["unread_ids"]), len(data["pending_ids"])
+        print("  unresolved: %d（unread %d / pending %d）" % counts)
+        return say(f"  session   : {sid} -> offline\n  next      : 停止本会话；新会话用同一个 AW_AGENT_ID，然后 resume")
+    print(f"RESUMED {agent}\n  session   : {sid}\n  claim     : {claim}\n  unresolved: {len(rows)}")
+    for k, label in (("reason", "reason   "), ("next_step", "next step")):
+        if data.get(k): print(f"  {label} : {data[k]}")
+    ids = [m["id"] for m in rows if m.get("id")]
+    if ids: print(f"  messages  : {', '.join(ids[:10])}\n  next      : msg inbox / msg ack（先别清空未处理消息）")
+    return 0
 
 
-def _bus_push(root: Path, cfg: dict) -> None:
-    bus = cfg.get("transport", {}).get("bus", {}) if isinstance(cfg.get("transport"), dict) else {}
-    if not bus.get("push", True):
-        return
-    code = Path(cfg["code_root"])
-    if not git("remote", cwd=code, check=False).stdout.strip():
-        return
-    proc = git("push", "-q", "origin", "refs/heads/%s:refs/heads/%s" % (
-        _bus_branch(cfg), _bus_branch(cfg)), cwd=code, check=False, timeout=30)
-    if proc.returncode != 0:
-        print("warn: bus push 失败，稍后重试: %s" % (proc.stderr or "").strip(), file=sys.stderr)
+def inbox_path(root, agent):
+    text = (agent or "").strip()
+    if not re.match(r"^[A-Za-z0-9._-]{1,64}$", text):
+        raise ToolError(f"agent_id 非法: {agent!r}", 2)
+    return root / STATE_DIR / "inbox" / text
 
+def ids_at(path):
+    return set(map(str, read_json(path, {}).get("ids") or []))
 
-def _bus_ref(root: Path, cfg: dict) -> str:
-    branch = _bus_branch(cfg)
-    remote = "refs/remotes/origin/%s" % branch
-    if git("rev-parse", "--verify", remote, cwd=Path(cfg["code_root"]), check=False).returncode == 0:
-        return remote
-    local = "refs/heads/%s" % branch
-    if git("rev-parse", "--verify", local, cwd=Path(cfg["code_root"]), check=False).returncode == 0:
-        return local
-    return ""
+def read_ids(root, agent):
+    return ids_at(state(root, "msg-read", agent))
 
+def save_ids(path, ids, limit):
+    write_json(path, {"ids": sorted(ids)[-limit:]})
 
-def _bus_fetch(root: Path, cfg: dict) -> None:
-    if not _bus_enabled(cfg):
-        return
-    code = Path(cfg["code_root"])
-    if not git("remote", cwd=code, check=False).stdout.strip():
-        return
-    bus = cfg.get("transport", {}).get("bus", {}) if isinstance(cfg.get("transport"), dict) else {}
-    interval = max(5, int(bus.get("poll_seconds", 30)))
-    stamp = root / STATE_DIR / "bus-last-fetch"
-    try:
-        if stamp.exists() and time.time() - stamp.stat().st_mtime < interval:
-            return
-    except OSError:
-        pass
-    git("fetch", "-q", "origin", _bus_branch(cfg), cwd=code, check=False, timeout=30)
-    try:
-        stamp.write_text(str(time.time()), encoding="utf-8")
-    except OSError:
-        pass
+def messages(root, agent):
+    rows = []
+    for path, row in records(inbox_path(root, agent)):
+        if row.get("id"):
+            row["_path"] = str(path)
+            rows.append(row)
+    rows.sort(key=lambda m: (m.get("at", ""), m["id"]))
+    return rows
 
+def unread(root, agent):
+    read = read_ids(root, agent)
+    return [m for m in messages(root, agent) if str(m["id"]) not in read]
 
-def _bus_messages(root: Path, cfg: dict) -> list[dict]:
-    ref = _bus_ref(root, cfg)
-    if not ref:
-        return []
-    code = Path(cfg["code_root"])
-    shas = []
-    for line in git("ls-tree", "-r", ref, "messages/", cwd=code, check=False).stdout.splitlines():
-        meta, sep, name = line.partition("\t")
-        if not sep or not name.endswith(".json"):
-            continue
-        parts = meta.split()
-        if len(parts) >= 3 and parts[1] == "blob":
-            shas.append(parts[2])
-    if not shas:
-        return []
-    # 一次 cat-file --batch 按 blob sha 读完整个 bus；逐条 git show 是
-    # O(消息数) 个进程，按 ref:path 查询也会为每条重走树，上千条会拖到分钟级。
-    request = "".join(sha + "\n" for sha in shas).encode("ascii")
-    proc = _git_raw(["cat-file", "--batch"], code, data=request)
-    blob = proc.stdout
-    out = []
-    pos = 0
-    for _sha in shas:
-        header_end = blob.find(b"\n", pos)
-        if header_end < 0:
-            break
-        header = blob[pos:header_end].split()
-        pos = header_end + 1
-        if len(header) < 3:
-            continue
-        try:
-            size = int(header[2])
-        except ValueError:
-            break
-        content = blob[pos:pos + size]
-        pos += size
-        if blob[pos:pos + 1] == b"\n":
-            pos += 1
-        try:
-            data = json.loads(content)
-        except (UnicodeDecodeError, ValueError):
-            continue
-        if isinstance(data, dict) and data.get("id"):
-            out.append(data)
-    return out
-
-
-def _bus_import(root: Path, cfg: dict) -> int:
-    if not _bus_enabled(cfg):
-        return 0
-    _bus_fetch(root, cfg)
+def deliver(root, msg, local=False):
     count = 0
-    for msg in _bus_messages(root, cfg):
-        for target in msg.get("to") or []:
-            target = _safe_agent(str(target))
-            path = _inbox_dir(root, target) / ("%s.json" % msg["id"])
-            if path.exists():
-                continue
-            write_json(path, msg)
+    for to in msg.get("to") or []:
+        path = inbox_path(root, to if local else str(to)) / f"{msg['id']}.json"
+        if local or not path.exists():
+            write_json(path, dict(msg, to=[to.strip()]) if local else msg)
             count += 1
     return count
 
+def options(cfg, name):
+    value = cfg.get(name)
+    return value if isinstance(value, dict) else {}
 
-def cmd_bus(args) -> int:
-    _reject_subagent("bus")
-    root, cfg = load_config(args)
-    if args.action == "log":
-        messages = _bus_messages(root, cfg)
-        for msg in messages:
-            print("%s\t%s\t%s\t%s\t%s" % (
-                msg.get("id"), msg.get("at"), msg.get("from"),
-                msg.get("type"), ",".join(msg.get("to") or [])))
-        return 0
-    if args.action == "show":
-        if not args.id:
-            raise ToolError("用法: bus show <id>", 2)
-        for msg in _bus_messages(root, cfg):
-            if str(msg.get("id")) == args.id:
-                print(json.dumps(msg, ensure_ascii=False, indent=2))
-                return 0
-        print("NOT_FOUND %s" % args.id)
-        return 3
-    raise ToolError("未知 bus 操作: %s" % args.action, 2)
+def mode(cfg):
+    return str(options(cfg, "transport").get("mode") or "auto")
 
+def bus_options(cfg):
+    return options(options(cfg, "transport"), "bus")
 
-def _project_ok(cfg: dict) -> bool:
+def bus_branch(cfg):
+    return str(bus_options(cfg).get("branch") or "bus")
+
+def bus_enabled(cfg):
+    return mode(cfg) != "local" and bool(bus_options(cfg).get("enabled", True))
+
+def git_raw(code, *args, data=None, env=None):
     try:
-        info = _project_identity(Path(cfg["code_root"]))
-    except ToolError:
-        return False
-    return str(cfg.get("project_id") or "") == info["project_id"]
+        p = aw_core.run_process(["git", "-c", "core.quotepath=false", *args], cwd=code,
+                                input=data, timeout=120, env=env, **win_options())
+    except subprocess.TimeoutExpired:
+        raise ToolError(f"git {' '.join(args)} 超时（120s）")
+    if p.returncode:
+        detail = (p.stderr or p.stdout or b"").decode("utf-8", "replace").strip()
+        raise ToolError(f"git {' '.join(args)} 失败: {detail}")
+    return p.stdout
 
+def _bus_write(root, cfg, msg):
+    code = Path(cfg["code_root"])
+    ref = f"refs/heads/{bus_branch(cfg)}"
+    body = dump(msg).encode()
+    limit = int(cfg.get("transport", {}).get("max_body_bytes", 8 * 1024 * 1024))
+    if len(body) > limit: raise ToolError(f"消息过大: {len(body)} > {limit}", 2)
+    p = git_at(code, "rev-parse", "--verify", ref)
+    parent = p.stdout.strip() if not p.returncode else ""
+    index = root / STATE_DIR / "locks" / f"bus-index-{os.getpid()}-{secrets.token_hex(3)}"
+    index.parent.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ, GIT_INDEX_FILE=str(index))
 
+    def run(*args):
+        return git_raw(code, *args, env=env).strip().decode()
 
+    try:
+        run("read-tree", parent or "--empty")
+        blob = git_raw(code, "hash-object", "-w", "--stdin", data=body).strip().decode()
+        mid = msg["id"]
+        run("update-index", "--add", "--cacheinfo", f"100644,{blob},messages/{mid}.json")
+        tree = run("write-tree")
+        subject = "[aw] %s %s -> %s %s" % (mid, msg.get("from", ""), ",".join(msg.get("to") or []), msg.get("type", ""))
+        args = ["-p", parent] if parent else []
+        sha = run("-c", "user.name=aw-single", "-c", "user.email=aw-single@local", "commit-tree", tree, *args, "-m", subject)
+        run("update-ref", ref, sha, *args[1:])
+        return sha
+    finally:
+        with suppress(OSError): index.unlink()
 
-def _mqtt_connect(cfg: dict, suffix: str = "client"):
+def bus_sync(root, cfg, push=False):
+    code, opts = Path(cfg["code_root"]), bus_options(cfg)
+    if push and not opts.get("push", True): return
+    if not git_at(code, "remote").stdout.strip(): return
+    branch = bus_branch(cfg)
+    if push:
+        ref = f"refs/heads/{branch}"
+        p = git_at(code, "push", "-q", "origin", f"{ref}:{ref}", timeout=30)
+        if p.returncode: warn(f"warn: bus push 失败，稍后重试: {(p.stderr or '').strip()}")
+    else:
+        stamp = root / STATE_DIR / "bus-last-fetch"
+        interval = max(5, int(opts.get("poll_seconds", 30)))
+        with suppress(OSError):
+            if time.time() - stamp.stat().st_mtime < interval: return
+        git_at(code, "fetch", "-q", "origin", branch, timeout=30)
+        with suppress(OSError): stamp.write_text(str(time.time()), encoding="utf-8")
+
+def _bus_messages(cfg):
+    code, branch = Path(cfg["code_root"]), bus_branch(cfg)
+    for prefix in ("refs/remotes/origin", "refs/heads"):
+        ref = f"{prefix}/{branch}"
+        if not git_at(code, "rev-parse", "--verify", ref).returncode: break
+    else:
+        return []
+    shas = []
+    for line in git_at(code, "ls-tree", "-r", ref, "messages/").stdout.splitlines():
+        meta, _, name = line.partition("\t")
+        cols = meta.split()
+        if name.endswith(".json") and len(cols) >= 3 and cols[1] == "blob": shas.append(cols[2])
+    if not shas: return []
+    batch = git_raw(code, "cat-file", "--batch", data=("\n".join(shas) + "\n").encode("ascii"))
+    pos, rows = 0, []
+    for _ in shas:
+        end = batch.find(b"\n", pos)
+        if end < 0: break
+        header = batch[pos:end].split()
+        pos = end + 1
+        if len(header) < 3: continue
+        try:
+            end = pos + int(header[2])
+        except ValueError:
+            break
+        content = batch[pos:end]
+        pos = end + (batch[end:end + 1] == b"\n")
+        with suppress(ValueError):
+            row = json.loads(content)
+            if isinstance(row, dict) and row.get("id"): rows.append(row)
+    return rows
+
+def _bus_import(root, cfg):
+    if not bus_enabled(cfg): return 0
+    bus_sync(root, cfg)
+    return sum(deliver(root, msg) for msg in _bus_messages(cfg))
+
+def cmd_bus(args):
+    reject_subagent("bus")
+    _, cfg = load_config(args)
+    if args.action == "show" and not args.id: raise ToolError("用法: bus show <id>", 2)
+    for msg in _bus_messages(cfg):
+        if args.action == "log":
+            print("%s\t%s\t%s\t%s\t%s" % (*fields(msg, "id", "at", "from", "type"), ",".join(msg.get("to") or [])))
+        elif str(msg["id"]) == args.id:
+            return say(dump(msg))
+    return 0 if args.action == "log" else say(f"NOT_FOUND {args.id}", 3)
+
+def _project_ok(cfg):
+    with suppress(ToolError):
+        return str(cfg.get("project_id") or "") == project(Path(cfg["code_root"]))["project_id"]
+    return False
+
+PROJECT_MISMATCH = "project_id 与 git remote 不一致，拒绝 MQTT"
+
+def mqtt_mode(cfg, transport):
+    ready = mqtt_config(cfg)
+    if transport == "mqtt" and not ready: raise ToolError("transport.mode=mqtt，但 mqtt 未配置", 2)
+    return ready and transport in ("auto", "mqtt")
+
+def connect(cfg, suffix, callbacks=None):
     m = cfg.get("mqtt") or {}
-    client = _mqtt_client(cfg, suffix)
-    client.connect(str(m["host"]), int(m.get("port", 8883)),
-                   int(m.get("keepalive", 30)))
+    client = mqtt_client(cfg, suffix)
+    if callbacks:
+        client.on_connect, client.on_message = callbacks
+    client.connect(str(m["host"]), int(m.get("port", 8883)), int(m.get("keepalive", 30)))
     client.loop_start()
     return client
 
+def close_mqtt(client, sending=False):
+    if client is not None:
+        with suppress(Exception):
+            client.disconnect()
+            if not sending: client.loop_stop()
+        if sending: client.loop_stop()
 
-def _mqtt_publish_message(cfg: dict, msg: dict, bus_sha: str = "") -> None:
-    mqtt = _load_paho()
-    client = _mqtt_connect(cfg, "send-%d" % os.getpid())
+def _mqtt_publish_message(cfg, msg, bus_sha=""):
+    client = connect(cfg, f"send-{os.getpid()}")
     try:
-        payload = dict(msg)
-        payload["project"] = cfg.get("project_id", "")
-        payload["bus_sha"] = bus_sha
+        body = dump(dict(msg, project=cfg.get("project_id", ""), bus_sha=bus_sha), None)
         for target in msg.get("to") or []:
-            info = client.publish(_mqtt_topic(cfg, str(target), "inbox"),
-                                  json.dumps(payload, ensure_ascii=False),
-                                  qos=1, retain=False)
+            info = client.publish(mqtt_topic(cfg, str(target), "inbox"), body, qos=1, retain=False)
             info.wait_for_publish(timeout=5)
     finally:
-        try:
-            client.disconnect()
-        except Exception:
-            pass
-        client.loop_stop()
+        close_mqtt(client, sending=True)
 
+def _publish_presence(root, cfg, client):
+    for _, row in records(root / STATE_DIR / "presence"):
+        if row.get("agent"):
+            body = dump(dict(row, project=cfg.get("project_id", ""), ts=now(), ttl_s=TTL), None)
+            client.publish(mqtt_topic(cfg, str(row["agent"]), "presence"), body, qos=1, retain=True)
 
-def _publish_presence(root: Path, cfg: dict, client) -> None:
-    folder = root / STATE_DIR / "presence"
-    if not folder.is_dir():
-        return
-    for path in folder.glob("*.json"):
-        data = read_json(path, None)
-        if not isinstance(data, dict) or not data.get("agent"):
-            continue
-        payload = dict(data)
-        payload["project"] = cfg.get("project_id", "")
-        payload["ts"] = _now()
-        payload["ttl_s"] = 90
-        client.publish(_mqtt_topic(cfg, str(data["agent"]), "presence"),
-                       json.dumps(payload, ensure_ascii=False),
-                       qos=1, retain=True)
-
-
-def _start_mqtt_bridge(root: Path, cfg: dict):
-    m = cfg.get("mqtt") or {}
-    client = _mqtt_client(cfg, "watch")
-    state_lock = threading.Lock()
-
+def _start_mqtt_bridge(root, cfg):
+    lock = threading.Lock()
     def on_connect(client, userdata, flags, reason_code, properties):
-        topic = "%s/%s/agent/+/inbox" % (
-            str(m.get("topic_prefix") or "aw/v1").strip("/"),
-            cfg.get("project_id", ""))
-        client.subscribe(topic, qos=1)
-
+        prefix = str((cfg.get("mqtt") or {}).get("topic_prefix") or "aw/v1").strip("/")
+        client.subscribe(f"{prefix}/{cfg.get('project_id', '')}/agent/+/inbox", qos=1)
     def on_message(client, userdata, message):
         try:
-            data = json.loads(message.payload.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
+            row = json.loads(message.payload.decode("utf-8"))
+        except ValueError:
             return
-        if data.get("project") and data["project"] != cfg.get("project_id"):
-            return
-        mid = str(data.get("id") or "")
-        if not mid:
-            return
-        with state_lock:
-            for target in data.get("to") or []:
-                target = _safe_agent(str(target))
-                path = _inbox_dir(root, target) / ("%s.json" % mid)
-                if not path.exists():
-                    write_json(path, data)
+        if row.get("project") and row["project"] != cfg.get("project_id"): return
+        if not str(row.get("id") or ""): return
+        with lock:
+            deliver(root, row)
             _scan_wake(root)
-
-    client.on_connect = on_connect
-    client.on_message = on_message
-    client.connect(str(m["host"]), int(m.get("port", 8883)),
-                   int(m.get("keepalive", 30)))
-    client.loop_start()
+    client = connect(cfg, "watch", (on_connect, on_message))
     _publish_presence(root, cfg, client)
     return client
 
-def _send_local(root: Path, ident: dict, to: list[str], kind: str, body: str,
-                expect: str, subject: str = "", mid: str | None = None) -> str:
-    mid = mid or secrets.token_hex(4)
-    at = _now()
-    for target in to:
-        target = _safe_agent(target)
-        msg = {
-            "id": mid,
-            "from": ident["agent_id"],
-            "to": [target],
-            "at": at,
-            "type": kind,
-            "expect": expect,
-            "body": body,
-            "subject": subject,
-        }
-        write_json(_inbox_dir(root, target) / ("%s.json" % mid), msg)
-    return mid
 
+def envelope(agent, to, kind, body, expect, subject):
+    return {"id": secrets.token_hex(4), "from": agent, "to": to, "at": now(),
+            "type": kind, "expect": expect, "body": body, "subject": subject}
 
-def cmd_msg(args) -> int:
-    _reject_subagent("msg")
-    root, cfg = load_config(args)
-    ident = _identity(args)
-    _record_session(root, ident)
-    if args.action == "report":
-        rows = _active_presence(root)
-        planners = [str(r["agent"]) for r in rows
-                    if str(r.get("role") or "") == "planner" and str(r.get("agent")) != ident["agent_id"]]
-        targets = planners or [str(r["agent"]) for r in rows
-                               if str(r.get("agent")) != ident["agent_id"]]
-        if not targets:
-            raise ToolError("NO_ACTIVE_AGENTS: 没有可报备的 Planner 或 active agent", 3)
-        args.to = ",".join(targets)
-        args.action = "send"
-    if args.action == "send":
-        to = [x.strip() for x in (args.to or "").split(",") if x.strip()]
-        if not to:
-            raise ToolError("--to 不能为空", 2)
-        body = (args.body or "").strip()
-        if not body:
-            raise ToolError("--body 不能为空", 2)
-        expect = args.expect or _default_expect(args.type)
-        mid = secrets.token_hex(4)
-        _send_local(root, ident, to, args.type, body, expect, args.subject or "", mid=mid)
-        transport = cfg.get("transport", {}) if isinstance(cfg.get("transport"), dict) else {}
-        mode = str(transport.get("mode") or "auto")
-        mqtt_cfg = _mqtt_config(cfg)
-        if mode == "mqtt" and not mqtt_cfg:
-            raise ToolError("transport.mode=mqtt，但 mqtt 未配置", 2)
-        wire_msg = {
-            "id": mid, "project": cfg.get("project_id", ""),
-            "from": ident["agent_id"], "to": to, "at": _now(),
-            "type": args.type, "expect": expect,
-            "subject": args.subject or "", "body": body,
-        }
-        bus_sha = ""
-        if _bus_enabled(cfg) and (mode in ("bus", "auto") or transport.get("audit_bus", True)):
-            try:
-                bus_sha = _bus_write(root, cfg, wire_msg)
-                _bus_push(root, cfg)
-            except ToolError as exc:
-                print("warn: bus 写入失败，消息仅本地可见: %s" % exc, file=sys.stderr)
-        if mqtt_cfg and mode in ("mqtt", "auto"):
-            if not _project_ok(cfg):
-                if mode == "mqtt":
-                    raise ToolError("project_id 与 git remote 不一致，拒绝 MQTT", 1)
-                print("warn: project_id 不一致，跳过 MQTT，已写 bus", file=sys.stderr)
-            else:
-                try:
-                    _mqtt_publish_message(cfg, wire_msg, bus_sha)
-                except Exception as exc:
-                    if mode == "mqtt":
-                        print("MQTT 发送失败: %s" % exc, file=sys.stderr)
-                        return 1
-                    print("warn: MQTT 发送失败，已降级 bus: %s" % exc, file=sys.stderr)
-        print("SENT %s" % mid)
-        return 0
-    if args.action == "inbox":
-        messages = _messages(root, ident["agent_id"])
-        if not args.all:
-            read = _read_ids(root, ident["agent_id"])
-            messages = [m for m in messages if str(m.get("id")) not in read]
-        if args.limit:
-            messages = messages[:args.limit]
-        if args.json:
-            print(json.dumps([{k: v for k, v in m.items() if k != "_path"}
-                              for m in messages], ensure_ascii=False, indent=2))
-        else:
-            if not messages:
-                print("（无消息）")
-            for m in messages:
-                print("%s\t%s\t%s\t%s\t%s\t%s" % (
-                    m.get("id"), m.get("at"), m.get("from"),
-                    m.get("type"), m.get("expect"), m.get("subject") or ""))
-        if messages and not args.peek:
-            ids = _read_ids(root, ident["agent_id"])
-            ids |= {str(m["id"]) for m in messages}
-            _save_read_ids(root, ident["agent_id"], ids)
-        return 0
-    if args.action == "ack":
-        mid = (args.id or "").strip()
-        if not mid:
-            raise ToolError("用法: msg ack <id>", 2)
-        found = None
-        for m in _messages(root, ident["agent_id"]):
-            if str(m.get("id")) == mid:
-                found = m
-                break
-        if not found:
-            print("NOT_FOUND %s" % mid)
-            return 3
-        found["ack_at"] = _now()
-        found["acked_by"] = ident["agent_id"]
-        msg_path = Path(found.pop("_path"))
-        write_json(msg_path, found)
-        if found.get("from") and found["from"] != ident["agent_id"]:
-            _send_local(root, ident, [found["from"]], "ack", "ACK %s" % mid,
-                        "none", "ACK")
-        print("ACKED %s" % mid)
-        return 0
-    if args.action == "wait":
-        timeout = max(1, int(args.timeout or 120))
-        deadline = time.time() + timeout
-        while True:
-            unread = _unread(root, ident["agent_id"])
-            if unread:
-                if args.json:
-                    print(json.dumps(unread, ensure_ascii=False, indent=2))
-                else:
-                    for m in unread:
-                        print("%s\t%s\t%s\t%s" % (m["id"], m["from"], m["type"],
-                                                  m.get("subject") or ""))
-                if args.consume:
-                    ids = _read_ids(root, ident["agent_id"])
-                    ids |= {str(m["id"]) for m in unread}
-                    _save_read_ids(root, ident["agent_id"], ids)
-                return 0
-            if time.time() >= deadline:
-                print("NO_MESSAGES")
-                return 3
-            time.sleep(1)
-    raise ToolError("未知 msg 操作: %s" % args.action, 2)
-
-
-# ---------------------------------------------------------------- wake
-
-def _pid_alive(pid: int) -> bool:
-    if not pid or pid <= 0:
-        return False
-    if os.name == "nt":
-        # os.kill(pid, 0) 对已退出但句柄未释放的进程可能返回成功。
-        import ctypes
-        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-        STILL_ACTIVE = 259
-        handle = ctypes.windll.kernel32.OpenProcess(
-            PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
-        if not handle:
-            return False
+def send(root, cfg, agent, args):
+    to = [v for v in map(str.strip, (args.to or "").split(",")) if v]
+    body = (args.body or "").strip()
+    if not to or not body: raise ToolError(f"--{'to' if not to else 'body'} 不能为空", 2)
+    kind = args.type
+    expect = args.expect or ("reply" if kind in ("question", "blocker", "handoff") else "none")
+    msg = envelope(agent, to, kind, body, expect, args.subject or "")
+    deliver(root, msg, local=True)
+    transport = mode(cfg)
+    mqtt = mqtt_mode(cfg, transport)
+    msg = {"id": msg["id"], "project": cfg.get("project_id", ""), "from": agent, "to": to, "at": now(),
+           "type": kind, "expect": expect, "subject": msg["subject"], "body": body}
+    sha = ""
+    if bus_enabled(cfg) and (transport in ("bus", "auto") or options(cfg, "transport").get("audit_bus", True)):
         try:
-            code = ctypes.c_ulong()
-            ok = ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
-            return bool(ok) and code.value == STILL_ACTIVE
-        finally:
-            ctypes.windll.kernel32.CloseHandle(handle)
-    try:
-        os.kill(pid, 0)
-        return True
-    except OSError:
-        return False
+            sha = _bus_write(root, cfg, msg)
+            bus_sync(root, cfg, push=True)
+        except ToolError as exc:
+            warn(f"warn: bus 写入失败，消息仅本地可见: {exc}")
+    if mqtt and _project_ok(cfg):
+        try:
+            _mqtt_publish_message(cfg, msg, sha)
+        except Exception as exc:
+            warn(f"MQTT 发送失败: {exc}" if transport == "mqtt" else f"warn: MQTT 发送失败，已降级 bus: {exc}")
+            if transport == "mqtt": return 1
+    elif mqtt:
+        if transport == "mqtt": raise ToolError(PROJECT_MISMATCH, 1)
+        warn("warn: project_id 不一致，跳过 MQTT，已写 bus")
+    return say(f"SENT {msg['id']}")
+
+def consume(root, agent, rows):
+    path = state(root, "msg-read", agent)
+    save_ids(path, ids_at(path) | {str(m["id"]) for m in rows}, 5000)
+
+def cmd_msg(args):
+    reject_subagent("msg")
+    root, cfg = load_config(args)
+    agent = identify(root, args)["agent_id"]
+    action = args.action
+    if action == "report":
+        others = [r for r in presence(root) if r.get("status") == "online" and str(r.get("agent")) != agent]
+        targets = [str(r["agent"]) for r in others if str(r.get("role") or "") == "planner"]
+        targets = targets or [str(r["agent"]) for r in others]
+        if not targets: raise ToolError("NO_ACTIVE_AGENTS: 没有可报备的 Planner 或 active agent", 3)
+        args.to, action = ",".join(targets), "send"
+    if action == "send": return send(root, cfg, agent, args)
+    if action == "ack":
+        mid = (args.id or "").strip()
+        if not mid: raise ToolError("用法: msg ack <id>", 2)
+        found = next((m for m in messages(root, agent) if str(m["id"]) == mid), None)
+        if not found: return say(f"NOT_FOUND {mid}", 3)
+        found.update(ack_at=now(), acked_by=agent)
+        write_json(Path(found.pop("_path")), found)
+        if found.get("from") and found["from"] != agent:
+            deliver(root, envelope(agent, [found["from"]], "ack", f"ACK {mid}", "none", "ACK"), local=True)
+        return say(f"ACKED {mid}")
+    if action == "wait":
+        deadline = time.time() + max(1, int(args.timeout or 120))
+        while not (rows := unread(root, agent)):
+            if time.time() >= deadline: return say("NO_MESSAGES", 3)
+            time.sleep(1)
+        if args.json: print(dump(rows))
+        else:
+            for m in rows: print("%s\t%s\t%s\t%s" % (m["id"], m["from"], m["type"], m.get("subject") or ""))
+        if args.consume: consume(root, agent, rows)
+        return 0
+    rows = messages(root, agent) if args.all else unread(root, agent)
+    if args.limit: rows = rows[:args.limit]
+    if args.json: print(dump([public(m) for m in rows]))
+    elif not rows: print("（无消息）")
+    else:
+        for m in rows:
+            print("%s\t%s\t%s\t%s\t%s\t%s" % (*fields(m, "id", "at", "from", "type", "expect"), m.get("subject") or ""))
+    if rows and not args.peek: consume(root, agent, rows)
+    return 0
 
 
-def _watch_state_path(root: Path) -> Path:
-    return root / STATE_DIR / "watch-state.json"
+WATCH_STATE = STATE_DIR + "/watch-state.json"
+WATCH_STOP = STATE_DIR + "/watch.stop"
 
-
-def _wake_seen_path(root: Path, agent: str) -> Path:
-    return root / STATE_DIR / "wake-seen" / ("%s.json" % agent)
-
-
-def _scan_wake(root: Path, seed_read: bool = False) -> list[dict]:
-    inbox = root / STATE_DIR / "inbox"
-    if not inbox.is_dir():
-        return []
+def _scan_wake(root, seed_read=False):
     events = []
+    inbox = root / STATE_DIR / "inbox"
+    if not inbox.is_dir(): return events
+    keys = ("id", "from", "type", "expect", "subject", "at")
     for folder in sorted(inbox.iterdir()):
-        if not folder.is_dir():
-            continue
+        if not folder.is_dir(): continue
         agent = folder.name
-        seen_data = read_json(_wake_seen_path(root, agent), {})
-        seen = set(str(x) for x in (seen_data.get("ids") or []))
-        if seed_read:
-            seen |= _read_ids(root, agent)
-        messages = _messages(root, agent)
-        fresh = [m for m in messages if str(m.get("id")) not in seen]
-        if not fresh:
-            if seed_read:
-                write_json(_wake_seen_path(root, agent), {"ids": sorted(seen)[-2000:]})
-            continue
-        summaries = [{
-            "id": m.get("id"), "from": m.get("from"), "type": m.get("type"),
-            "expect": m.get("expect"), "subject": m.get("subject") or "",
-            "at": m.get("at"),
-        } for m in fresh[-20:]]
-        write_json(root / STATE_DIR / "wake" / ("%s.json" % agent),
-                   {"agent": agent, "updated_at": _now(), "messages": summaries})
-        seen |= {str(m.get("id")) for m in fresh}
-        write_json(_wake_seen_path(root, agent), {"ids": sorted(seen)[-2000:]})
-        events.append({"agent": agent, "messages": summaries})
+        path = state(root, "wake-seen", agent)
+        seen = ids_at(path)
+        if seed_read: seen.update(read_ids(root, agent))
+        fresh = [m for m in messages(root, agent) if str(m["id"]) not in seen]
+        if fresh:
+            rows = [dict(zip(keys, fields(m, *keys)), subject=m.get("subject") or "") for m in fresh[-20:]]
+            events.append(dict(agent=agent, messages=rows))
+            write_json(state(root, "wake", agent), dict(agent=agent, updated_at=now(), messages=rows))
+            seen.update(str(m["id"]) for m in fresh)
+        if fresh or seed_read: save_ids(path, seen, 2000)
     return events
 
+def watch_pid(root):
+    return read_json(root / WATCH_STATE, {}).get("pid") or 0
 
-def _watch_status(root: Path) -> int:
-    data = read_json(_watch_state_path(root), {})
-    pid = int(data.get("pid") or 0)
-    if not _pid_alive(pid):
-        print("WATCH_STOPPED")
-        return 0
-    age = _dt.datetime.now().timestamp() - float(data.get("heartbeat") or 0)
-    print("WATCH_RUNNING pid=%s age=%ds" % (pid, max(0, int(age))))
-    return 0
+def wait_for_stop(pid, count):
+    for _ in range(count):
+        time.sleep(0.1)
+        if not _pid_alive(pid): return True
+    return False
 
-
-def _watch_stop(root: Path) -> int:
-    data = read_json(_watch_state_path(root), {})
-    pid = int(data.get("pid") or 0)
-    stop = root / STATE_DIR / "watch.stop"
+def _watch_stop(root):
+    pid, stop = int(watch_pid(root)), root / WATCH_STOP
     if not _pid_alive(pid):
         stop.unlink(missing_ok=True)
-        print("WATCH_STOPPED")
-        return 0
-    # 先请求自停，避免 Windows detach 进程 taskkill 的时序问题
+        return say("WATCH_STOPPED")
     stop.write_text("stop\n", encoding="utf-8")
-    for _ in range(100):
-        time.sleep(0.1)
-        if not _pid_alive(pid):
-            stop.unlink(missing_ok=True)
-            print("WATCH_STOPPED pid=%s" % pid)
-            return 0
-    try:
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
-                           capture_output=True, check=False, **_win_no_window())
-        else:
-            os.kill(pid, 15)
-    except OSError:
-        pass
-    for _ in range(30):
-        time.sleep(0.1)
-        if not _pid_alive(pid):
-            stop.unlink(missing_ok=True)
-            print("WATCH_STOPPED pid=%s" % pid)
-            return 0
+    done = wait_for_stop(pid, 100)
+    if not done:
+        with suppress(OSError):
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, **win_options())
+            else: os.kill(pid, 15)
+        done = wait_for_stop(pid, 30)
     stop.unlink(missing_ok=True)
-    print("WATCH_STOP_FAILED pid=%s" % pid, file=sys.stderr)
+    if done: return say(f"WATCH_STOPPED pid={pid}")
+    warn(f"WATCH_STOP_FAILED pid={pid}")
     return 1
 
+def ensure_watch(root, args):
+    (root / WATCH_STOP).unlink(missing_ok=True)
+    pid = watch_pid(root)
+    if _pid_alive(int(pid)): return say(f"WATCH_RUNNING pid={pid}")
+    cmd = [sys.executable, str(Path(__file__).resolve()), "watch", "--interval", str(args.interval)]
+    if args.exec: cmd.extend(("--exec", args.exec))
+    if args.json: cmd.append("--json")
+    log, err = (root / STATE_DIR / f"watch{s}.log" for s in ("", ".err"))
+    with log.open("a", encoding="utf-8") as out, err.open("a", encoding="utf-8") as errors:
+        proc = subprocess.Popen(cmd, cwd=str(root), stdin=subprocess.DEVNULL, stdout=out, stderr=errors,
+                                **win_options(detach=True))
+    for _ in range(80):
+        time.sleep(0.25)
+        if proc.poll() is not None: break
+        pid = watch_pid(root)
+        if _pid_alive(int(pid)): return say(f"WATCH_STARTED pid={pid}")
+    warn(f"WATCH_START_FAILED 见 {err}")
+    return 1
 
-def _run_watch_once(root: Path, args, seed_read: bool = False) -> int:
+def _run_watch_once(root, args, seed_read=False):
     _update_presence(root)
-    _root_cfg = load_config(args)[1]
+    cfg = load_config(args)[1]
     try:
-        _bus_import(root, _root_cfg)
+        _bus_import(root, cfg)
     except ToolError as exc:
-        print("warn: bus 同步失败: %s" % exc, file=sys.stderr)
-    events = _scan_wake(root, seed_read=seed_read)
-    if args.json:
-        for event in events:
-            print(json.dumps(event, ensure_ascii=False), flush=True)
-    else:
-        for event in events:
+        warn(f"warn: bus 同步失败: {exc}")
+    events = _scan_wake(root, seed_read)
+    for event in events:
+        if args.json: print(dump(event, None), flush=True)
+        else:
             for m in event["messages"]:
-                print("WAKE %s %s %s" % (event["agent"], m.get("id"), m.get("type")),
-                      flush=True)
+                print("WAKE %s %s %s" % (event["agent"], *fields(m, "id", "type")), flush=True)
     if args.exec:
         for event in events:
-            env = dict(os.environ)
-            env["AW_WAKE_AGENT"] = event["agent"]
-            env["AW_WAKE_MSG_ID"] = str(event["messages"][0].get("id", ""))
-            env["AW_WAKE_TYPE"] = str(event["messages"][0].get("type", ""))
-            env["AW_WAKE_FROM"] = str(event["messages"][0].get("from", ""))
-            subprocess.Popen(args.exec, shell=True, env=env, cwd=str(root),
-                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, **_win_no_window())
+            msg = event["messages"][0]
+            env = dict(os.environ, AW_WAKE_AGENT=event["agent"], AW_WAKE_MSG_ID=str(msg.get("id", "")),
+                       AW_WAKE_TYPE=str(msg.get("type", "")), AW_WAKE_FROM=str(msg.get("from", "")))
+            subprocess.Popen(args.exec, shell=True, env=env, cwd=str(root), stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **win_options())
     return 0 if events else 3
 
-
-SINGLE_HOOK_MARKER = "agent-workspace-single pre-commit"
-
-
-def _single_hook_path(cfg: dict, name: str) -> Path:
-    code = Path(cfg["code_root"]).resolve()
-    common = git("rev-parse", "--git-common-dir", cwd=code, check=False).stdout.strip()
-    base = Path(common) if common else code / ".git"
-    if not base.is_absolute():
-        base = (code / base).resolve()
-    return base / "hooks" / name
-
-
-def _install_single_pre_commit(root: Path, cfg: dict, force: bool = False) -> tuple[Path, bool]:
-    path = _single_hook_path(cfg, "pre-commit")
-    if path.exists():
-        text = path.read_text(encoding="utf-8", errors="replace")
-        if SINGLE_HOOK_MARKER in text and not force:
-            return path, False
-        if SINGLE_HOOK_MARKER not in text and not force:
-            raise ToolError("已存在 %s；用 --force 覆盖" % path, 3)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    aw_py = Path(__file__).resolve().parent / "aw.py"
-    script = (
-        "#!/bin/sh\n"
-        "# %s\n"
-        'exec "%s" "%s" --repo "%s" lint comments --staged\n'
-        % (SINGLE_HOOK_MARKER, sys.executable, aw_py, root.resolve())
-    )
-    path.write_text(script, encoding="utf-8")
-    try:
-        os.chmod(path, 0o755)
-    except OSError:
-        pass
-    return path, True
-
-
-def cmd_hook(args) -> int:
-    root, cfg = load_config(args)
-    path = _single_hook_path(cfg, "pre-commit")
-    if args.action == "status":
-        if path.exists() and SINGLE_HOOK_MARKER in path.read_text(encoding="utf-8", errors="replace"):
-            print("INSTALLED %s" % path)
-            return 0
-        print("MISSING %s" % path)
-        return 3
-    path, changed = _install_single_pre_commit(root, cfg, force=args.force)
-    print("%s %s" % ("INSTALLED" if changed else "ALREADY", path))
-    return 0
-
-
-def cmd_lint(args) -> int:
-    root, cfg = load_config(args)
-    return aw_core.cmd_lint(root, args, Path(cfg["code_root"]))
-
-
-def cmd_path(args) -> int:
-    root, _cfg = load_config(args)
-    return aw_core.cmd_path(root, args.path, "local-root")
-
-
-def cmd_watch(args) -> int:
-    _reject_subagent("watch")
+def cmd_watch(args):
+    reject_subagent("watch")
     root, cfg = load_config(args)
     if args.status:
-        return _watch_status(root)
-    if args.stop:
-        return _watch_stop(root)
-    if args.ensure:
-        (root / STATE_DIR / "watch.stop").unlink(missing_ok=True)
-        state = read_json(_watch_state_path(root), {})
-        if _pid_alive(int(state.get("pid") or 0)):
-            print("WATCH_RUNNING pid=%s" % state["pid"])
-            return 0
-        cmd = [sys.executable, str(Path(__file__).resolve()), "watch",
-               "--interval", str(args.interval)]
-        if args.exec:
-            cmd += ["--exec", args.exec]
-        if args.json:
-            cmd.append("--json")
-        log = root / STATE_DIR / "watch.log"
-        err = root / STATE_DIR / "watch.err.log"
-        out_handle = open(log, "a", encoding="utf-8")
-        err_handle = open(err, "a", encoding="utf-8")
-        try:
-            kwargs = {"cwd": str(root), "stdin": subprocess.DEVNULL,
-                      "stdout": out_handle, "stderr": err_handle}
-            if os.name == "nt":
-                flags = getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
-                flags |= getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
-                flags |= getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
-                kwargs["startupinfo"] = _win_startupinfo()
-                proc = subprocess.Popen(cmd, creationflags=flags, **kwargs)
-            else:
-                kwargs["start_new_session"] = True
-                proc = subprocess.Popen(cmd, **kwargs)
-        finally:
-            out_handle.close()
-            err_handle.close()
-        for _ in range(80):
-            time.sleep(0.25)
-            if proc.poll() is not None:
-                break
-            state = read_json(_watch_state_path(root), {})
-            if _pid_alive(int(state.get("pid") or 0)):
-                print("WATCH_STARTED pid=%s" % state["pid"])
-                return 0
-        print("WATCH_START_FAILED 见 %s" % err, file=sys.stderr)
-        return 1
-    transport = cfg.get("transport", {}) if isinstance(cfg.get("transport"), dict) else {}
-    mode = str(transport.get("mode") or "auto")
-    mqtt_cfg = _mqtt_config(cfg)
-    if mode == "mqtt" and not mqtt_cfg:
-        raise ToolError("transport.mode=mqtt，但 mqtt 未配置", 2)
-    if args.once:
-        client = None
-        if mqtt_cfg and mode in ("mqtt", "auto") and _project_ok(cfg):
-            try:
-                client = _start_mqtt_bridge(root, cfg)
-            except Exception as exc:
-                if mode == "mqtt":
-                    print("MQTT 连接失败: %s" % exc, file=sys.stderr)
-                    return 1
-                print("warn: MQTT 连接失败，使用 bus: %s" % exc, file=sys.stderr)
-        result = _run_watch_once(root, args, seed_read=True)
-        if client is not None:
-            try:
-                client.disconnect()
-                client.loop_stop()
-            except Exception:
-                pass
-        return result
-    state_path = _watch_state_path(root)
-    (root / STATE_DIR / "watch.stop").unlink(missing_ok=True)
-    state = read_json(state_path, {})
-    write_json(state_path, {"pid": os.getpid(), "started_at": _now(),
-                            "heartbeat": time.time(), "interval": args.interval})
+        row = read_json(root / WATCH_STATE, {})
+        pid = int(row.get("pid") or 0)
+        if not _pid_alive(pid): return say("WATCH_STOPPED")
+        age = dt.datetime.now().timestamp() - float(row.get("heartbeat") or 0)
+        return say(f"WATCH_RUNNING pid={pid} age={max(0, int(age))}s")
+    if args.stop: return _watch_stop(root)
+    if args.ensure: return ensure_watch(root, args)
+    transport = mode(cfg)
+    mqtt = mqtt_mode(cfg, transport)
+    stop, path = root / WATCH_STOP, root / WATCH_STATE
+    heartbeat = dict(pid=os.getpid(), interval=args.interval)
+    if not args.once:
+        stop.unlink(missing_ok=True)
+        old = read_json(path, {})
+        write_json(path, dict(heartbeat, started_at=now(), heartbeat=time.time()))
     client = None
-    if mqtt_cfg and mode in ("mqtt", "auto"):
-        if not _project_ok(cfg):
-            if mode == "mqtt":
-                print("project_id 与 git remote 不一致，拒绝 MQTT", file=sys.stderr)
-                return 1
-            print("warn: project_id 不一致，使用 bus", file=sys.stderr)
-        else:
-            try:
-                client = _start_mqtt_bridge(root, cfg)
-            except Exception as exc:
-                if mode == "mqtt":
-                    print("MQTT 连接失败: %s" % exc, file=sys.stderr)
-                    return 1
-                print("warn: MQTT 连接失败，使用 bus: %s" % exc, file=sys.stderr)
-    error_streak = 0
-    last_error = ""
-
-    def _heartbeat() -> None:
+    if mqtt and _project_ok(cfg):
         try:
-            write_json(state_path, {
-                "pid": os.getpid(),
-                "started_at": state.get("started_at") or _now(),
-                "heartbeat": time.time(),
-                "interval": args.interval,
-            })
-        except OSError as exc:
-            print("warn: 写 watch 心跳失败: %s" % exc, file=sys.stderr)
-
-    def _run_cycle(seed: bool = False) -> None:
-        nonlocal error_streak, last_error
-        try:
-            _run_watch_once(root, args, seed_read=seed)
-            error_streak = 0
-            last_error = ""
+            client = _start_mqtt_bridge(root, cfg)
         except Exception as exc:
-            error_streak += 1
-            msg = "%s: %s" % (type(exc).__name__, exc)
-            if msg != last_error or error_streak in (1, 10, 100):
-                import traceback
-                traceback.print_exc()
-                print("warn: watch cycle failed (#%d): %s"
-                      % (error_streak, msg), file=sys.stderr)
-            last_error = msg
-        finally:
-            _heartbeat()
-
+            warn(f"MQTT 连接失败: {exc}" if transport == "mqtt" else f"warn: MQTT 连接失败，使用 bus: {exc}")
+            if transport == "mqtt": return 1
+    elif mqtt and not args.once:
+        warn(PROJECT_MISMATCH if transport == "mqtt" else "warn: project_id 不一致，使用 bus")
+        if transport == "mqtt": return 1
+    if args.once:
+        result = _run_watch_once(root, args, seed_read=True)
+        close_mqtt(client)
+        return result
+    streak, last, seed = 0, "", True
     try:
-        _run_cycle(seed=True)
         while True:
-            time.sleep(max(1, args.interval))
-            if (root / STATE_DIR / "watch.stop").exists():
-                (root / STATE_DIR / "watch.stop").unlink(missing_ok=True)
-                return 0
-            _run_cycle()
-            if client is not None:
+            try:
+                _run_watch_once(root, args, seed_read=seed)
+                streak, last = 0, ""
+            except Exception as exc:
+                streak += 1
+                msg = f"{type(exc).__name__}: {exc}"
+                if msg != last or streak in (1, 10, 100):
+                    import traceback
+                    traceback.print_exc()
+                    warn(f"warn: watch cycle failed (#{streak}): {msg}")
+                last = msg
+            finally:
+                try:
+                    write_json(path, dict(heartbeat, started_at=old.get("started_at") or now(), heartbeat=time.time()))
+                except OSError as exc:
+                    warn(f"warn: 写 watch 心跳失败: {exc}")
+            if not seed and client is not None:
                 try:
                     _publish_presence(root, cfg, client)
                 except Exception as exc:
-                    print("warn: presence 发布失败: %s" % exc, file=sys.stderr)
+                    warn(f"warn: presence 发布失败: {exc}")
+            seed = False
+            time.sleep(max(1, args.interval))
+            if stop.exists():
+                stop.unlink(missing_ok=True)
+                return 0
     except KeyboardInterrupt:
         return 0
     finally:
-        if client is not None:
-            try:
-                client.disconnect()
-                client.loop_stop()
-            except Exception:
-                pass
+        close_mqtt(client)
+
+SINGLE_HOOK_MARKER = "agent-workspace-single pre-commit"
+
+def cmd_hook(args):
+    root, cfg = load_config(args)
+    code = Path(cfg["code_root"]).resolve()
+    common = git_at(code, "rev-parse", "--git-common-dir").stdout.strip()
+    base = Path(common) if common else code / ".git"
+    path = (base if base.is_absolute() else (code / base).resolve()) / "hooks" / "pre-commit"
+    exists = path.exists()
+    installed = exists and SINGLE_HOOK_MARKER in path.read_text(encoding="utf-8", errors="replace")
+    if args.action == "status": return say(f"INSTALLED {path}") if installed else say(f"MISSING {path}", 3)
+    if exists and not args.force:
+        if installed: return say(f"ALREADY {path}")
+        raise ToolError(f"已存在 {path}；用 --force 覆盖", 3)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    aw = Path(__file__).resolve().with_name("aw.py")
+    script = f'#!/bin/sh\n# {SINGLE_HOOK_MARKER}\nexec "{sys.executable}" "{aw}" --repo "{root.resolve()}" lint comments --staged\n'
+    path.write_text(script, encoding="utf-8")
+    with suppress(OSError): os.chmod(path, 0o755)
+    return say(f"INSTALLED {path}")
+
+def cmd_lint(args):
+    root, cfg = load_config(args)
+    return aw_core.cmd_lint(root, args, Path(cfg["code_root"]))
+
+def cmd_path(args):
+    return aw_core.cmd_path(load_config(args)[0], args.path, "local-root")
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="aw_single.py", description="单机双仓 Agent 协作")
-    parser.add_argument("--config", default=None, help=".aw/config.json 或其目录")
-    parser.add_argument("--agent", default=None, help="agent_id（优先于 AW_AGENT_ID）")
-    parser.add_argument("--session", default=None, help="session_id")
-    sub = parser.add_subparsers(dest="command", required=True)
+def build_parser():
+    p = argparse.ArgumentParser(prog="aw_single.py", description="单机双仓 Agent 协作")
+    globals_ = {"config": ".aw/config.json 或其目录", "agent": "agent_id（优先于 AW_AGENT_ID）", "session": "session_id"}
+    for k, text in globals_.items(): p.add_argument("--" + k, help=text)
+    sub = p.add_subparsers(dest="command", required=True)
 
-    p_init = sub.add_parser("init", help="初始化本地 .aw 配置")
-    p_init.add_argument("--root", default=".", help="本地根目录，默认当前目录")
-    p_init.add_argument("--code-root", required=True)
-    p_init.add_argument("--docs-root", required=True)
-    p_init.add_argument("--base-branch", default="develop")
-    p_init.add_argument("--worktree-root", default=None)
-    p_init.add_argument("--branch-prefix", default="feature/")
-    p_init.add_argument("--demand-dir", default="demands")
-    p_init.add_argument("--transport", choices=["auto", "mqtt", "bus", "local"], default="auto")
-    p_init.add_argument("--mqtt-host", default="", help="MQTT broker 主机；省略=仅本地")
-    p_init.add_argument("--mqtt-port", type=int, default=8883)
-    p_init.add_argument("--mqtt-no-tls", action="store_true", help="不使用 TLS（不推荐）")
-    p_init.add_argument("--mqtt-username", default="")
-    p_init.add_argument("--mqtt-ca", default="")
-    p_init.add_argument("--mqtt-client-id", default="")
-    p_init.set_defaults(func=cmd_init)
+    def add(name, func, actions="", pos="", flags="", help_text=None, **opts):
+        parser = sub.add_parser(name, **({"help": help_text} if help_text else {}))
+        parser.set_defaults(func=func)
+        if actions: parser.add_argument("action", choices=actions.split())
+        if pos:
+            arg, nargs = pos[:-1], pos[-1]
+            parser.add_argument(arg, nargs=nargs, **({"default": ""} if nargs == "?" else {}))
+        for key, val in opts.items():
+            kw = val if isinstance(val, dict) else {"default": val}
+            if type(val) is int: kw["type"] = int
+            parser.add_argument("--" + key.replace("_", "-"), **kw)
+        for key in flags.split(): parser.add_argument("--" + key, action="store_true")
+        for key in globals_: parser.add_argument("--" + key, default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+        return parser
 
-    p_who = sub.add_parser("whoami")
-    p_who.set_defaults(func=cmd_whoami)
+    required = {"required": True}
+    init = add("init", cmd_init, help_text="初始化本地 .aw 配置", root=dict(default=".", help="本地根目录，默认当前目录"),
+               code_root=required, docs_root=required, base_branch="develop", worktree_root=None, branch_prefix="feature/",
+               demand_dir="demands", transport=dict(choices="auto mqtt bus local".split(), default="auto"),
+               mqtt_host=dict(default="", help="MQTT broker 主机；省略=仅本地"), mqtt_port=8883)
+    init.add_argument("--mqtt-no-tls", action="store_true", help="不使用 TLS（不推荐）")
+    for key in ("username", "ca", "client-id"): init.add_argument("--mqtt-" + key, default="")
+    add("whoami", cmd_whoami)
+    add("handoff", cmd_handoff, help_text="交接当前 agent：写 handoff 文件，保留 claim",
+        note=dict(default="", help="换班原因 / 上下文"), next_step=dict(default="", help="下一步"), flags="json")
+    add("resume", cmd_handoff, help_text="新会话恢复：读 handoff，不消费消息", flags="json")
+    add("queue", cmd_queue, "add list", "req?", title="")
+    add("claim", cmd_claim, "next take release adopt list doctor", "req?", "force remove-worktree", branch="")
+    add("msg", cmd_msg, "send report inbox ack wait", "id?", "all peek consume json", "本地消息",
+        to="", type="fyi", body="", subject="", expect="", limit=0, timeout=120)
+    add("bus", cmd_bus, "log show", "id?", help_text="Git bus 审计")
+    add("project", cmd_project, "id alias check", help_text="项目身份（MQTT 用）")
+    add("presence", cmd_presence, flags="json", help_text="查看本地 agent 在线状态")
+    add("hook", cmd_hook, "install status", flags="pre-commit force", help_text="Git hooks")
+    add("lint", cmd_lint, "comments", "paths*", "staged json", "代码规范检查")
+    add("path", cmd_path, "check", help_text="写入路径边界检查").add_argument("path")
+    add("watch", cmd_watch, flags="once ensure status stop json", help_text="本地消息唤醒", interval=5, exec="")
+    return p
 
-    p_handoff = sub.add_parser("handoff", help="交接当前 agent：写 handoff 文件，保留 claim")
-    p_handoff.add_argument("--note", default="", help="换班原因 / 上下文")
-    p_handoff.add_argument("--next-step", default="", help="下一步")
-    p_handoff.add_argument("--json", action="store_true")
-    p_handoff.set_defaults(func=cmd_handoff)
-
-    p_resume = sub.add_parser("resume", help="新会话恢复：读 handoff，不消费消息")
-    p_resume.add_argument("--json", action="store_true")
-    p_resume.set_defaults(func=cmd_resume)
-
-    p_q = sub.add_parser("queue")
-    p_q.add_argument("action", choices=["add", "list"])
-    p_q.add_argument("req", nargs="?", default="")
-    p_q.add_argument("--title", default="")
-    p_q.set_defaults(func=cmd_queue)
-
-    p_c = sub.add_parser("claim")
-    p_c.add_argument("action", choices=["next", "take", "release", "adopt", "list", "doctor"])
-    p_c.add_argument("req", nargs="?", default="")
-    p_c.add_argument("--branch", default="")
-    p_c.add_argument("--force", action="store_true")
-    p_c.add_argument("--remove-worktree", action="store_true")
-    p_c.set_defaults(func=cmd_claim)
-
-    p_m = sub.add_parser("msg", help="本地消息")
-    p_m.add_argument("action", choices=["send", "report", "inbox", "ack", "wait"])
-    p_m.add_argument("id", nargs="?", default="")
-    p_m.add_argument("--to", default="")
-    p_m.add_argument("--type", default="fyi")
-    p_m.add_argument("--body", default="")
-    p_m.add_argument("--subject", default="")
-    p_m.add_argument("--expect", default="")
-    p_m.add_argument("--all", action="store_true")
-    p_m.add_argument("--peek", action="store_true")
-    p_m.add_argument("--consume", action="store_true")
-    p_m.add_argument("--limit", type=int, default=0)
-    p_m.add_argument("--timeout", type=int, default=120)
-    p_m.add_argument("--json", action="store_true")
-    p_m.set_defaults(func=cmd_msg)
-
-    p_bus = sub.add_parser("bus", help="Git bus 审计")
-    p_bus.add_argument("action", choices=["log", "show"])
-    p_bus.add_argument("id", nargs="?", default="")
-    p_bus.set_defaults(func=cmd_bus)
-
-    p_project = sub.add_parser("project", help="项目身份（MQTT 用）")
-    p_project.add_argument("action", choices=["id", "alias", "check"])
-    p_project.set_defaults(func=cmd_project)
-
-    p_presence = sub.add_parser("presence", help="查看本地 agent 在线状态")
-    p_presence.add_argument("--json", action="store_true")
-    p_presence.set_defaults(func=cmd_presence)
-
-    p_hook = sub.add_parser("hook", help="Git hooks")
-    p_hook.add_argument("action", choices=["install", "status"])
-    p_hook.add_argument("--pre-commit", action="store_true")
-    p_hook.add_argument("--force", action="store_true")
-    p_hook.set_defaults(func=cmd_hook)
-
-    p_lint = sub.add_parser("lint", help="代码规范检查")
-    p_lint.add_argument("action", choices=["comments"])
-    p_lint.add_argument("paths", nargs="*")
-    p_lint.add_argument("--staged", action="store_true")
-    p_lint.add_argument("--json", action="store_true")
-    p_lint.set_defaults(func=cmd_lint)
-
-    p_path = sub.add_parser("path", help="写入路径边界检查")
-    p_path.add_argument("action", choices=["check"])
-    p_path.add_argument("path")
-    p_path.set_defaults(func=cmd_path)
-
-    p_w = sub.add_parser("watch", help="本地消息唤醒")
-    p_w.add_argument("--once", action="store_true")
-    p_w.add_argument("--ensure", action="store_true")
-    p_w.add_argument("--status", action="store_true")
-    p_w.add_argument("--stop", action="store_true")
-    p_w.add_argument("--interval", type=int, default=5)
-    p_w.add_argument("--exec", default="")
-    p_w.add_argument("--json", action="store_true")
-    p_w.set_defaults(func=cmd_watch)
-
-    for sp in sub.choices.values():
-        sp.add_argument("--agent", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
-        sp.add_argument("--session", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
-        sp.add_argument("--config", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
-    return parser
-
-
-def main(argv: list[str] | None = None) -> int:
-    _init_console()
-    parser = build_parser()
-    args = parser.parse_args(argv)
-    if getattr(args, "session", None):
-        os.environ["AW_SESSION_ID"] = args.session
+def main(argv=None):
+    init_console()
+    args = build_parser().parse_args(argv)
+    if args.session: os.environ["AW_SESSION_ID"] = args.session
     try:
         return args.func(args)
     except ToolError as exc:
-        print(str(exc), file=sys.stderr)
+        warn(str(exc))
         return exc.code
-    except TimeoutError as exc:
-        print(str(exc), file=sys.stderr)
+    except (TimeoutError, OSError) as exc:
+        warn(str(exc) if isinstance(exc, TimeoutError) else f"系统错误: {exc}")
         return 1
-    except OSError as exc:
-        print("系统错误: %s" % exc, file=sys.stderr)
-        return 1
-
 
 if __name__ == "__main__":
     raise SystemExit(main())
