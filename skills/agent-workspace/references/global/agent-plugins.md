@@ -1,22 +1,23 @@
-# 唤醒插件（omp / pi / DSH）
+# 唤醒插件（omp / pi / DSH / Codex）
 
 watcher 只写 wake 文件；**把“有新消息”变成“模型起一轮”**需要客户端插件。
 
-本仓库提供两个：
+本仓库提供三个：
 
 | 客户端 | 插件 | 机制 |
 |--------|------|------|
 | omp / pi | `agents/omp/aw-wake.ts` | 统一插件：MCP notification + wake 文件，按消息 id 去重 |
 | DSH | `agents/dsh/aw-wake/` | 轮询 `.aw/wake/<agent>.json`，调用 `agent.followup()` |
+| Codex | `agents/codex/aw_wake.py` | 独立监听 wake 文件，通过 `codex queue --thread … --resume` 定向唤醒 |
 
-两者都**只负责叫醒**，不回复、不 ack、不改认领。
+三者都**只负责叫醒**，不回复、不 ack、不改认领。
 
 ## 1. 前置条件
 
 1. 同仓库有 watcher 在跑：
 
    ```bash
-   aw.py watch --ensure --interval 5 --wake-dir .aw/wake
+   aw.py watch --ensure --interval 5
    aw.py watch --status
    ```
 
@@ -256,7 +257,81 @@ DSH 会话应自动开始一轮并提示用 `msg_inbox` 取正文。
 - `minIntervalMs` 默认 10 秒，避免消息 burst 反复打扰；
 - 只 wake，不代替 `msg_inbox` / `msg_reply`。
 
-## 4. 共同验证清单
+## 4. Codex
+
+[Codex 唤醒脚本](../../agents/codex/aw_wake.py) 是一个独立的前台进程，无需修改 hooks 或 MCP 配置。它读取本机 watcher 写出的 `.aw/wake/<agent>.json`，按消息 ID 合并去重，用 `codex queue --thread … --message … --resume` 向已绑定的主线程提交提醒。
+
+### 4.1 安装与准备
+
+- 使用 Python 3.11 或更高版本。运行 `codex queue --help`，确认 CLI 提供 `--thread`、`--message` 和 `--resume`。目标会话和插件应使用同一用户、同一个 `CODEX_HOME`。
+- 已安装包含该脚本的技能时，使用下面的默认路径。要试用本地源码或 PR 分支，把 `skill` 指向该检出目录下的 `skills/agent-workspace` 绝对路径。脚本依赖同一版本的 `scripts/aw_core.py`，保留整个技能目录。
+- 启动监听时请在已初始化的目标工作区根目录使用默认的 `.aw/wake` 目录。若 watcher 已运行，检查其输出目录后复用，避免重复启动。
+- 提醒会出现在目标线程的用户消息中，可能产生模型用量。只绑定可信工作区，权限沿用目标会话。
+
+**直接从源码运行**。在本仓库检出目录中执行以下命令，确认脚本能加载依赖。随后切换到目标工作区，保留这里取得的绝对路径，跳过下方示例中的默认路径赋值。整个过程无需写入全局配置。
+
+~~~bash
+skill="$(pwd)/skills/agent-workspace"
+python3 "$skill/agents/codex/aw_wake.py" --help
+~~~
+
+~~~powershell
+$skill = (Resolve-Path .\skills\agent-workspace).Path
+python "$skill\agents\codex\aw_wake.py" --help
+~~~
+
+### 4.2 绑定与启动
+
+1. 在目标 Codex **主会话**中按项目约定建立 Agent 身份。已有绑定时不要重新注册或换绑。新项目应让 `AW_SESSION_ID` 等于当前 `CODEX_THREAD_ID`，workspace 用 `aw.py agent whoami` 建立记录，single 用 `aw.py whoami`。workspace 和 single 都支持 v2 map，workspace 还支持权威的旧版会话文件。
+2. 在目标主会话的终端工具里执行 `printenv CODEX_THREAD_ID` 获取线程 UUID。PowerShell 用 `$env:CODEX_THREAD_ID`。如果没有该变量，请从已确认的目标线程信息获取 UUID，避免按名称或最近使用时间猜测。
+3. 在该工作区另开终端，按下方示例填写身份和 UUID。先执行 `--check`，看到 `route-ok` 再继续。
+
+**macOS / Linux**
+
+~~~bash
+skill="$HOME/.codex/skills/agent-workspace"
+agent='替换为本机 Agent ID'
+thread='替换为目标 Codex 主线程 UUID'
+python3 "$skill/agents/codex/aw_wake.py" --agent "$agent" --thread "$thread" --check
+python3 "$skill/scripts/aw.py" watch --ensure --interval 5
+python3 "$skill/scripts/aw.py" watch --status
+python3 "$skill/agents/codex/aw_wake.py" --agent "$agent" --thread "$thread"
+~~~
+
+**Windows PowerShell**
+
+~~~powershell
+$skill = "$HOME\.codex\skills\agent-workspace"
+$agent = '替换为本机 Agent ID'
+$thread = '替换为目标 Codex 主线程 UUID'
+python "$skill\agents\codex\aw_wake.py" --agent $agent --thread $thread --check
+python "$skill\scripts\aw.py" watch --ensure --interval 5
+python "$skill\scripts\aw.py" watch --status
+python "$skill\agents\codex\aw_wake.py" --agent $agent --thread $thread
+~~~
+
+`--root` 默认使用当前目录。省略 `--agent` 或 `--thread` 时分别读取 `AW_AGENT_ID`、`CODEX_THREAD_ID`。校验本机、权威绑定、反向索引和线程独占性。切换会话后原进程会拒绝继续投递，核对身份后用新的 UUID 重启。子 Agent、`AW_NO_MSG=1`、`AW_WAKE_DISABLE=1` 禁用监听。按 Ctrl+C 停止插件，共享 watcher 不受影响。
+
+### 4.3 验证与恢复
+
+在测试工作区等待另一名 Agent 发来一条新的定向消息。检查 watcher 是否写入对应 ID，再查看插件终端和目标线程。正常情况下，同一个 ID 在重启监听后不会再次入队。
+
+| 现象 | 检查或处理 |
+|---|---|
+| `session mismatch` 或 `shared session` | 核对目标线程 UUID 和 `.aw/sessions/` 的当前归属。若有冲突，先按项目换班流程解决，切勿直接覆盖映射。 |
+| `watching` 后没有通知 | 检查 watcher 状态、收件人、wake 文件更新时间。首次启动默认忽略旧消息。 |
+| `queued-only` | CLI 已入队但有警告。运行 `codex app-server daemon version` 检查本机 daemon，打开原线程核对队列，避免重复投递。桌面应用已运行也可能没有可用的本机 daemon。 |
+| `resume-requested` | CLI 已接受恢复请求。到目标线程确认是否已启动新一轮，不能仅依据退出码判定模型已经回复。 |
+| `codex queue failed` | 确认目标线程存在于当前用户的 Codex 环境、CLI 版本支持上述参数。常驻模式会自动重试。 |
+
+### 4.4 运行边界
+
+- `--check` 只检查身份、CLI 能力和 wake 文件，不启动 watcher，不写去重状态，也不代表线程在线。`--once` 会实际处理一次。
+- 每秒检查当前 Agent 的 wake 文件，首次启动默认将存量 ID 作为基线，需要处理存量时仅首次加 `--include-existing`。同批合并为一条通知，投递后间隔 10 秒。仅发送固定的只读提醒和条数，消息主题、正文、发件人均不进入提示词。
+- `.aw/codex-wake/<agent>.json` 持久化最近 2000 个已入队 ID 和失败待重试的 ID。每个工作区、每个 Agent 仅允许一个监听进程。入队失败按 2 到 60 秒退避重试。CLI 超时或入队后、落盘前崩溃可能重复提醒。watcher 文件只保留有限的消息摘要，完整待办以 Bus 为准。
+- 插件不调用 inbox、ack、reply、claim，也不启动新的 Codex 会话。
+
+## 5. 共同验证清单
 
 | # | 检查 | 期望 |
 |---|------|------|
@@ -264,10 +339,11 @@ DSH 会话应自动开始一轮并提示用 `msg_inbox` 取正文。
 | 2 | `.aw/wake/<agent>.json` | 有新消息后出现 |
 | 3 | omp 日志 | `recv` + `steer` |
 | 4 | DSH debug | `routes` 有 `resolve`；`map` 有对应 agent 的 `session_id` / `age_minutes` / `stale_hours` |
-| 5 | 会话里再 `msg_inbox` | 能看到同一条消息 |
-| 6 | 不重复 | 同 id 只 wake 一次 |
+| 5 | Codex 日志 | 区分 `queued-only` 和 `resume-requested`，到目标线程确认是否启动 |
+| 6 | 会话里再 `msg_inbox` | 能看到同一条消息 |
+| 7 | 不重复 | 同 id 只 wake 一次 |
 
-## 5. 安全与边界
+## 6. 安全与边界
 
 - 插件**不自动回复、不 ack、不 claim**；只把“有消息”变成一轮提示；
 - 通知/唤醒内容只带 id、from、type、expect、subject，不带正文；
@@ -275,7 +351,7 @@ DSH 会话应自动开始一轮并提示用 `msg_inbox` 取正文。
 - 插件不是消息可靠通道：消息仍在 bus 上，`msg_inbox` 才是事实；
 - 卸载：删除扩展/插件并重启；watcher 可继续保留。
 
-## 6. 故障排查
+## 7. 故障排查
 
 以 `.aw/aw-wake-debug.json` 的 `routes[].resolve` 为准：
 
