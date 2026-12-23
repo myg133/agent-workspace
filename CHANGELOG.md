@@ -2,6 +2,17 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。
 
+## [2.13.0] - 2026-12-23
+
+### 精简：MCP 工具面收缩到 30 个
+
+- MCP 只保留状态变更与协作闭环：identity 注册/名册/启停/发布、`next_req`、lease、claim、msg、`contract_check`、`verify`、`doctor`、`stats`、`audit`；共 30 个工具。
+- 移除 15 个只读/维护类 MCP 工具：`agent_whoami`、`agent_check`、`agent_presence`、`transport_status`、`claim_doctor`、`hook_install`、`hook_status`、`schema`、`onboard`、`queue_add/list/sync`、`msg_flush`、`lease_show`、`msg_show`；对应 CLI 命令保留。
+- 身份/session/PID 改由 CLI 负责：`agent whoami` / `agent presence` / `claim doctor` / `queue` / `hook` / `schema` / `onboard`；MCP `agent_roster` 仅作身份/名册检查，不再承担真实 session 或 PID。
+- 消息按 id 取全文改用 `msg_inbox --json` / `msg_list --json`；租约单 REQ 历史用 `lease show` 或 `lease_list --all`；Notifier 白名单同步。
+- 更新 `references/global/mcp.md`、BA/Planner/Notifier 角色、leases/onboarding 文档；`aw.py schema` 的 `cli_only` 补齐 15 个命令。
+- 测试覆盖 30 工具面、首次调用绑定身份、非权威 session、令牌、MCP 通知；workspace 与 single 回归通过。
+
 ## [2.12.1] - 2026-12-23
 
 ### 精简：提示词文档与脚本
