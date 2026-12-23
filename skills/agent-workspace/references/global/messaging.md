@@ -78,6 +78,8 @@ aw.py msg report --subject "用户新任务：REQ-001" \
 - 默认 type=fyi、expect=none，不需要 ack；
 - 报备不是 claim 的前置门禁，但必须先留下记录。
 
+> 跨机认领的互斥不由这条 `msg report` 保证：团队模式（有 `origin` + active Planner）必须先走 `lease request` → Planner `lease grant` → `claim ... --lease <id>`；详见 [leases.md](leases.md)。`msg report` 只是任务来源知会，不能替代租约。
+
 ## 1. 为什么还需要 bus
 
 | 方案 | 冲突 | 历史噪音 | 跨机 | 结论 |

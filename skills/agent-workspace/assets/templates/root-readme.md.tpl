@@ -60,17 +60,18 @@ git worktree add ../feature-REQ-001 -b feature/REQ-001 develop
 
 新 worktree 跟 `code/` `BA/` 在仓库根平铺，**没有中间目录层**。
 
-### 4. 提交 PR
+### 4. 交付与 MR
 
-在 `feature-REQ-xxx/` 里编码、测试、提交：
+在 `feature-REQ-xxx/` 里编码、测试、本地提交：
 
 ```bash
 git commit -m "[Dev] {描述} (关联: REQ-xxx)"
-git push -u origin feature/REQ-xxx
-# 在 GitHub/GitLab 创建 PR → develop
+# 不 push；把分支名 + HEAD SHA + 测试结果交 BA
 ```
 
-PR 合并后 Dev Agent 自动清理 worktree（详见 `skills/agent-workspace/references/lifecycle/cleanup.md`）。
+BA 汇总后交 Planner，由 Planner push 并建 MR → `develop`（无 active Planner 时按 `skills/agent-workspace/references/lifecycle/ci-cd.md` 例外）。
+
+MR 合并后由 BA 按 `skills/agent-workspace/references/lifecycle/cleanup.md` 回收本地 worktree；远端分支由 Planner 删除。
 
 ## 各角色 Agent 入口
 

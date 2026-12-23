@@ -2,6 +2,26 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。
 
+## [2.12.0] - 2026-12-23
+
+### 新增：跨机认领租约
+
+- 新增 `references/global/leases.md`：团队模式（有 `origin` + active Planner）下，跨机认领必须由 Planner 在 `demand` 的 `dispatch/lease-registry.json` 上签发租约；`msg report` 只是知会，不能替代互斥；
+- 新增 `aw.py lease request|grant|renew|release|list|show`：写 demand 走 fetch → 临时 worktree 重读 → commit → push 的条件竞争，冲突自动重算；同一 REQ 只能有一个 active lease，同一 BA 只能持一个；
+- `claim next/take/adopt` 在团队模式下强制 `--lease`，校验 lease id、REQ、agent、分支和有效期；认领记录与 `feature-meta/manifest.json` 写入 `lease_id/fence/expires_at`；`claim release` 同步释放租约；
+- MCP 新增 `lease_*` 与 `claim_adopt`，`claim_next/take/adopt` 接受 `lease` 参数；
+- Planner/BA 角色、concurrency、messaging、SKILL 与 `dispatch-rules` 模板同步；single 模式仍不做跨机 claim；
+- 版本 2.12.0。
+
+## [2.11.0] - 2026-12-22
+
+### 新增：分支与 CI/CD 门禁
+
+- 新增 `references/lifecycle/ci-cd.md`：代码远端写入权、集成分支、推送/合并固定顺序、bridge 子流水线判定、CI 重试纪律、环境映射和交付报告；
+- 新增 `assets/templates/ci-policy.md.tpl`：项目特有的必过 job、环境分支、生成物、迁移和权限断言写进 `BA/plan/ci-policy.md`，不污染通用规则；
+- Planner/BA 角色、状态机门禁、release/cleanup 文档对齐：代码分支 push/MR/合并/远端删除归 Planner，BA 只交分支与 HEAD；CI 绿必须含全部 bridge 子流水线；
+- 版本 2.11.0。
+
 ## [2.10.2] - 2026-12-21
 
 ### 修复：single bus 首轮逐条 git show，扫描慢到分钟级

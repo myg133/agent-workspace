@@ -270,8 +270,8 @@ AW_WAKE_FROM
 ## 10. 不做的事
 
 - 不建 `demand` / `bus` / `deploy` 分支；
-- 不做跨机 claim；
+- 不做跨机 claim（single 没有 workspace 的 `dispatch/lease-registry.json` 和 `lease` 命令；需要跨机互斥认领时改用 workspace 模式）；
 - 不做 bus 消息；
 - 不做 map / by-session；
 - 不做 audit/verify/upgrade；
-- 不接管 CI/CD。
+- 不代跑 CI/CD 流水线；代码分支 push/MR 门禁仍按 [ci-cd.md](../lifecycle/ci-cd.md)。

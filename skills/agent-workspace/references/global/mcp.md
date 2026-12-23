@@ -283,7 +283,8 @@ MCP `agent_whoami` 返回的是**进程/配置身份**，不是会话身份：
 | `hook_install` / `hook_status` | pre-push 校验（本机一次） |
 | `agent_register` / `agent_activate` / `agent_deactivate` | 注册与启停 |
 | `agent_publish` | 把名册提交并推送到 demand，其他机器可见 |
-| `next_req` / `claim_next` / `claim_take` / `claim_release` / `claim_list` / `claim_doctor` | 认领 |
+| `next_req` / `claim_next` / `claim_take` / `claim_adopt` / `claim_release` / `claim_list` / `claim_doctor` | 认领；团队模式的 `claim_next/take/adopt` 需传 `lease` |
+| `lease_request` / `lease_grant` / `lease_renew` / `lease_release` / `lease_list` / `lease_show` | 跨机租约；BA `lease_request`，Planner `lease_grant`，详见 [leases.md](leases.md) |
 | `msg_send` / `msg_report` / `msg_inbox` / `msg_show` / `msg_ack` / `msg_list` / `msg_flush` | 消息；`msg_report` 自动选 Planner / 广播 |
 | `msg_wait` | 阻塞等新消息（≤120 秒，默认不消费） |
 | `contract_check` | 契约门禁 |
@@ -305,8 +306,15 @@ agent 运行时不要 shell 调 `aw.py`；用同名工具。参数名基本一�
 | `aw.py stats` | `stats` | 固定 JSON |
 | `aw.py contract check` | `contract_check` | |
 | `aw.py next-req` | `next_req` | |
-| `aw.py claim next` | `claim_next` | `--ignore-unread` → `ignore_unread` |
-| `aw.py claim take REQ` | `claim_take` | `req` |
+| `aw.py lease request REQ` | `lease_request` | `ttl` / `branch` / `note` |
+| `aw.py lease grant REQ` | `lease_grant` | `to` / `ttl` / `branch` / `note`；Planner only |
+| `aw.py lease renew REQ` | `lease_renew` | `ttl` |
+| `aw.py lease release REQ` | `lease_release` | `force` / `note` |
+| `aw.py lease list` | `lease_list` | `json` / `all` / `no_fetch` |
+| `aw.py lease show REQ` | `lease_show` | `json` / `no_fetch` |
+| `aw.py claim next` | `claim_next` | `--ignore-unread` → `ignore_unread`；团队模式传 `lease` |
+| `aw.py claim take REQ` | `claim_take` | `req`；团队模式传 `lease` |
+| `aw.py claim adopt REQ` | `claim_adopt` | `branch`；团队模式传 `lease` |
 | `aw.py claim release REQ` | `claim_release` | `remove_worktree` / `force` |
 | `aw.py claim list` | `claim_list` | |
 | `aw.py claim doctor` | `claim_doctor` | `repair` |

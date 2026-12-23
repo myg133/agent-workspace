@@ -75,7 +75,8 @@ python scripts/aw.py claim adopt REQ-001 --branch feature/REQ-001
 - 把队列里的 REQ 移除；
 - 不重建分支，不丢现场。
 
-之后正常让 Dev 在该 worktree 继续，QA 验证，BA 合并/回收。
+之后正常让 Dev 在该 worktree 继续，QA 验证；代码分支 push/MR/合并交 Planner（无 active Planner 时 BA 按 [ci-cd.md](../lifecycle/ci-cd.md) 例外），合并后 BA 回收。
+
 ## 3. Dev
 
 1. 只读 docs；

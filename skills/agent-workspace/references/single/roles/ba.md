@@ -107,9 +107,9 @@ BA 预检：切片目标 / 预期文件 / 预期 diff / AC 子集 / 预算
 | 事件 | BA 动作 |
 |------|---------|
 | Dev handoff | `进行中 → 待验证`，派 QA |
-| QA 通过 | `待验证 → 已验证`，触发 PR |
+| QA 通过 | `待验证 → 已验证`，把分支/HEAD 交 Planner 开 MR（无 Planner 时按 [ci-cd.md](../../lifecycle/ci-cd.md) 例外） |
 | QA 失败 | `待验证 → 已退回`，写 `return_reason`，spawn 新 Dev |
-| PR 合并 | `已验证 → 已完成`，释放 claim |
+| MR/PR 合并 | `已验证 → 已完成`，释放 claim |
 | 取消 | `* → 已取消`，释放 claim |
 
 `status.md` 只有 BA 能写。
@@ -147,6 +147,7 @@ QA 不提交、不改状态。
 - 不把 Pin 写进 docs 之外的临时文件；
 - 不让两个 Dev 同时写一个 worktree；
 - 不手动改 `.aw/claims/`；
+- 代码分支 push / MR / merge / 远端删除归 Planner（无 active Planner 时按 [ci-cd.md](../../lifecycle/ci-cd.md) 例外）；BA 只 push 自己负责的 docs 状态/台账提交。
 - 外部可见动作（push/merge/发布）按用户授权执行；
 - 导出/截图/日志写 `<local-root>/.aw/exports/<REQ>/`；临时文件写 `.aw/tmp/`；禁止写盘根、`%TEMP%`、Desktop、Downloads。
 - QA 维护 bug 内容并由 BA 提交；当前 REQ 未关闭 P0/P1 不得通过，发布前全局不得有未关闭 P0/P1。

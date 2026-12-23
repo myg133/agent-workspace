@@ -75,6 +75,7 @@ class WorkspaceCase(unittest.TestCase):
         self.assertIn("branch refs/heads/demand", wt)
         self.assertIn("branch refs/heads/deploy", wt)
         self.assertTrue((self.repo / "BA" / "dispatch" / "agent-registry.md").exists())
+        self.assertTrue((self.repo / "BA" / "dispatch" / "lease-registry.json").exists())
         self.assertTrue((self.repo / "BA" / "bugs" / "buglist.md").exists())
         self.assertIn("Bug 台账", (self.repo / "BA" / "bugs" / "buglist.md").read_text(encoding="utf-8"))
 
@@ -239,6 +240,10 @@ class WorkspaceCase(unittest.TestCase):
             tools = mcp_exchange(proc, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
             names = {t["name"] for t in tools["result"]["tools"]}
             self.assertIn("claim_next", names)
+            self.assertIn("claim_adopt", names)
+            self.assertIn("lease_request", names)
+            self.assertIn("lease_grant", names)
+            self.assertIn("lease_list", names)
             self.assertIn("msg_send", names)
             self.assertIn("msg_report", names)
             self.assertIn("msg_wait", names)
@@ -274,6 +279,9 @@ class WorkspaceCase(unittest.TestCase):
         self.assertIn("version", data)
         names = {t["name"] for t in data["mcp_tools"]}
         self.assertIn("claim_next", names)
+        self.assertIn("claim_adopt", names)
+        self.assertIn("lease_request", names)
+        self.assertIn("lease_grant", names)
         self.assertIn("schema", names)
         cli = {c["name"] for c in data["cli_only"]}
         self.assertIn("watch", cli)
@@ -545,6 +553,67 @@ class WorkspaceCase(unittest.TestCase):
         self.assertEqual(claim["agent_id"], "ba-1")
         self.assertEqual(claim["worktree"], "feature-REQ-001")
         self.assertTrue(claim.get("adopted"))
+
+    def _team_with_remote(self):
+        self._with_remote()
+        run(["agent", "register", "planner-1", "--role", "planner"],
+            self.repo / "BA", agent=None)
+        run(["agent", "register", "ba-1", "--role", "ba"],
+            self.repo / "BA", agent=None)
+        run(["agent", "register", "ba-2", "--role", "ba"],
+            self.repo / "BA", agent=None)
+
+    def test_claim_requires_lease_in_team_remote(self):
+        self._team_with_remote()
+        run(["queue", "add", "REQ-001"], self.repo, agent="ba-1")
+        blocked = run(["claim", "next"], self.repo, agent="ba-1")
+        self.assertEqual(blocked.returncode, 3)
+        self.assertIn("LEASE_REQUIRED", blocked.stdout)
+
+    def test_lease_request_grant_claim_and_release(self):
+        self._team_with_remote()
+        run(["queue", "add", "REQ-001"], self.repo, agent="ba-1")
+        requested = run(["lease", "request", "REQ-001"], self.repo, agent="ba-1")
+        self.assertEqual(requested.returncode, 0, requested.stderr)
+        self.assertIn("LEASE_REQUEST", requested.stdout)
+        granted = run(["lease", "grant", "REQ-001"], self.repo, agent="planner-1")
+        self.assertEqual(granted.returncode, 0, granted.stderr)
+        self.assertIn("LEASED", granted.stdout)
+        lease_id = re.search(r"LEASED (L-\S+)", granted.stdout).group(1)
+        run(["msg", "inbox"], self.repo, agent="ba-1")
+        claimed = run(["claim", "next", "--lease", lease_id], self.repo, agent="ba-1")
+        self.assertEqual(claimed.returncode, 0, claimed.stderr)
+        self.assertIn("CLAIMED REQ-001", claimed.stdout)
+        manifest = json.loads((self.repo / "feature-REQ-001" / "feature-meta"
+                               / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["lease_id"], lease_id)
+        again = run(["lease", "grant", "REQ-001"], self.repo, agent="planner-1")
+        self.assertEqual(again.returncode, 3)
+        self.assertIn("LEASE_HELD", again.stdout)
+        released = run(["claim", "release", "REQ-001"], self.repo, agent="ba-1")
+        self.assertEqual(released.returncode, 0, released.stderr)
+        self.assertIn("LEASE_RELEASED", released.stdout)
+        shown = run(["lease", "show", "REQ-001", "--json"], self.repo, agent=None)
+        self.assertIn('"state": "released"', shown.stdout)
+
+    def test_lease_agent_busy_and_mismatch(self):
+        self._team_with_remote()
+        run(["queue", "add", "REQ-001"], self.repo, agent="ba-1")
+        run(["lease", "request", "REQ-001"], self.repo, agent="ba-1")
+        granted = run(["lease", "grant", "REQ-001"], self.repo, agent="planner-1")
+        lease_id = re.search(r"LEASED (L-\S+)", granted.stdout).group(1)
+        mismatch = run(["claim", "take", "REQ-001", "--lease", lease_id],
+                       self.repo, agent="ba-2")
+        self.assertEqual(mismatch.returncode, 3)
+        self.assertIn("LEASE_AGENT_MISMATCH", mismatch.stdout)
+        run(["msg", "inbox"], self.repo, agent="ba-1")
+        run(["claim", "next", "--lease", lease_id], self.repo, agent="ba-1")
+        run(["queue", "add", "REQ-002"], self.repo, agent="ba-2")
+        run(["lease", "request", "REQ-002"], self.repo, agent="ba-2")
+        busy = run(["lease", "grant", "REQ-002", "--to", "ba-1"],
+                   self.repo, agent="planner-1")
+        self.assertEqual(busy.returncode, 3)
+        self.assertIn("AGENT_BUSY", busy.stdout)
 
     def test_claim_wip_is_one(self):
         run(["queue", "add", "REQ-001"], self.repo)

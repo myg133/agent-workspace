@@ -108,6 +108,7 @@ python skills/agent-workspace/scripts/aw.py migrate --main develop
 | `aw.py queue add/list/sync` | 维护待认领队列 |
 | `aw.py claim next` | 原子认领（**一个 agent 同时只能持 1 个**） |
 | `aw.py claim adopt REQ` | 接管已存在的分支/worktree，保留未提交改动 |
+| `aw.py lease request/grant/renew/release/list/show` | 跨机租约：团队模式先由 Planner 签发，再带 `--lease` 认领 |
 | `aw.py path check <path>` | 写入前检查是否越出项目根 |
 | `aw.py lint comments [paths]` | 注释门禁；`--staged` 只查暂存新增行 |
 | `aw.py hook install --pre-commit` | 安装 pre-commit 注释检查 |
@@ -232,8 +233,18 @@ aw.py claim list
 aw.py claim doctor --repair
 ```
 
-WIP=1 由锁 + 每任务一文件强制，**重启也不会多领**（判定用 agent_id 而非 session）。
-详见 [concurrency.md](skills/agent-workspace/references/global/concurrency.md)。
+团队模式（有 `origin` + active Planner）跨机认领先走租约：
+
+```bash
+aw.py lease request REQ-003       # BA
+aw.py lease grant REQ-003         # Planner
+aw.py claim take REQ-003 --lease L-0001-xxxxxx
+```
+
+本机 WIP=1 由锁 + 每任务一文件强制，**重启也不会多领**（判定用 agent_id 而非 session）；
+跨机互斥由 demand 上的租约保证。详见
+[concurrency.md](skills/agent-workspace/references/global/concurrency.md) 与
+[leases.md](skills/agent-workspace/references/global/leases.md)。
 
 ## 仓库结构
 

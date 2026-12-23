@@ -12,7 +12,7 @@
 | `backlog/refined/` | 已梳理待排期 |
 | `sprint/` | 迭代计划与回顾 |
 | `decisions/` | 架构决策记录（ADR） |
-| `dispatch/` | 调度表：`rules.md` `agent-registry.md` `req-registry.md` `cleanup-log.md` |
+| `dispatch/` | 调度表：`rules.md` `agent-registry.md` `req-registry.md` `lease-registry.json` `cleanup-log.md` |
 | `.ba/` | 本地 session 信息（不跟踪） |
 | `.local/` | 未定稿中间文件（不跟踪） |
 

@@ -2,6 +2,9 @@
 
 目标：让"上生产"这件事**可追溯、可回滚、不靠记忆**。
 
+> 代码分支的 push、MR 与 CI 门禁见 [ci-cd.md](ci-cd.md)；本文件只定义 `develop → 生产` 发布链。
+> `release/vX.Y.Z` 是版本发布分支；若项目另有常驻环境分支 `release`/`test`，其映射写项目 `BA/plan/ci-policy.md`，不要混用。
+
 ## 1. 分支与产物
 
 ```text
@@ -16,7 +19,7 @@ hotfix/xxx ─────┴── 合 main 后必须回合 develop
 | `release/vX.Y.Z` | 从 `develop` 切出，只接受 bugfix，不接受新功能 |
 | tag `vX.Y.Z` | 打在 `main` 的发布 commit 上；**部署唯一依据** |
 | `main` | 只从 `release` 合并；不直接提交 |
-| `hotfix/xxx` | 从 `main` 切出，合回 `main` 后**必须**回合 `develop` |
+| `hotfix/xxx` | 从 `main` 切出，合回 `main` 后**必须**回合 `develop`；普通缺陷走 `fix/*`，不要占用热修发布槽 |
 
 ## 2. 发布步骤
 

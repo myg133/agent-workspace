@@ -199,9 +199,15 @@ aw.py claim doctor --repair # 修复
 
 ## 10. 跨机怎么办
 
-`.aw/` 是本机文件，跨机不可见。跨机协作时：
+`.aw/` 是本机文件，跨机不可见。团队模式（有 `origin` 且名册里有 active Planner）下，跨机认领使用共享租约：
 
-- 认领状态改为 git 分支承载（每次认领一次 commit + push），回到"用 push 冲突做锁"；
-- 或者给每台机器分配 agent 槽位（`ba-a-1` / `ba-b-1`），机器间只共享 `queue.json` 的只读快照。
+1. BA `aw.py lease request REQ-xxx`：在 `demand` 的 `dispatch/lease-registry.json` 上写 `pending`，并通知 active Planner；
+2. Planner `aw.py lease grant REQ-xxx [--to BA]`：单点签发 `active` 租约（`lease_id` + `fence` + TTL），同 REQ 其它申请标 `denied`；
+3. BA `claim next/take/adopt --lease <id>`：工具会重新 fetch `origin/demand`，校验 REQ、agent、分支、有效期后才写本机 `.aw/claims`；
+4. 完成时 `claim release` 同步释放租约；长任务在到期前 `lease renew`；Planner 可用 `lease release --force` 回收。
 
-同机多进程是当前主场景，优先保证它简单可靠。
+租约写入采用 fetch → 临时 worktree 重读 → update → push 的条件竞争，冲突自动重算；同一 REQ 不会出现两个 active 租约。`msg report` 仍是异步知会，不能替代租约。
+
+没有 Planner（solo）或没有 remote 时不需要租约，继续使用本机 `claims.lock`。single 模式仍不做跨机 claim；不要通过复制 `.aw`、共享盘或手工 `--force` 绕过。
+
+完整协议、输出码与旧项目升级见 [leases.md](leases.md)。

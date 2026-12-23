@@ -612,6 +612,7 @@ def cmd_init(args) -> int:
     for tpl, dst in [
         ("agent-registry.md.tpl", "dispatch/agent-registry.md"),
         ("req-registry.md.tpl", "dispatch/req-registry.md"),
+        ("lease-registry.json.tpl", "dispatch/lease-registry.json"),
         ("dispatch-rules.md.tpl", "dispatch/rules.md"),
         ("cleanup-log.md.tpl", "dispatch/cleanup-log.md"),
     ]:
@@ -760,6 +761,7 @@ def cmd_migrate(args) -> int:
     for tpl, dst in [
         ("agent-registry.md.tpl", "dispatch/agent-registry.md"),
         ("req-registry.md.tpl", "dispatch/req-registry.md"),
+        ("lease-registry.json.tpl", "dispatch/lease-registry.json"),
         ("dispatch-rules.md.tpl", "dispatch/rules.md"),
         ("cleanup-log.md.tpl", "dispatch/cleanup-log.md"),
     ]:
@@ -1389,7 +1391,7 @@ def _create_worktree(root: Path, req: str, base: str) -> None:
     raise GitError("创建 worktree 失败（重试 5 次）: %s" % last)
 
 
-def _write_manifest(root: Path, req: str, ident: dict) -> None:
+def _write_manifest(root: Path, req: str, ident: dict, lease: dict | None = None) -> None:
     wt = root / ("feature-%s" % req)
     if not wt.exists():
         return
@@ -1409,6 +1411,13 @@ def _write_manifest(root: Path, req: str, ident: dict) -> None:
         "created_at": _now(),
         "demand_dir": demand_rel,   # 仓库相对路径，跨机可读
     }
+    if lease:
+        manifest.update({
+            "lease_id": lease.get("lease_id", ""),
+            "lease_fence": lease.get("fence", 0),
+            "lease_expires_at": lease.get("expires_at", ""),
+            "lease_granted_by": lease.get("granted_by", ""),
+        })
     write_json(wt / FEATURE_META / "manifest.json", manifest)
     # 把分配记录提交进 feature 分支：既是审计，也让工作区保持干净（便于回收）
     ident_args = ensure_identity(wt)
@@ -1442,8 +1451,9 @@ def cmd_claim(args) -> int:
         rows = []
         for c in claims:
             rows.append([c["req"], c.get("agent_id", "-"), c.get("state", "-"),
-                         c.get("worktree", "-"), c.get("claimed_at", "-")[11:19]])
-        _table(["REQ", "agent", "state", "worktree", "claimed"], rows)
+                         (c.get("lease_id") or "-"), c.get("worktree", "-"),
+                         c.get("claimed_at", "-")[11:19]])
+        _table(["REQ", "agent", "state", "lease", "worktree", "claimed"], rows)
         return 0
 
     if action == "next":
@@ -1475,6 +1485,12 @@ def cmd_claim(args) -> int:
                 print("QUEUE_EMPTY")
                 return 3
             req = candidate["req"]
+            lease, lease_error = _claim_lease_guard(
+                root, req, "feature/%s" % req, ident, getattr(args, "lease", ""))
+            if lease_error is not None:
+                save_queue(root, queue)
+                print("%s %s" % lease_error)
+                return 3
             claim = {
                 "req": req,
                 "title": candidate.get("title", ""),
@@ -1484,10 +1500,11 @@ def cmd_claim(args) -> int:
                 "state": "active",
                 "claimed_at": _now(),
             }
+            claim.update(_lease_fields(lease))
             write_json(claim_path(root, req), claim)
             queue = [q for q in queue if q["req"] != req]
             save_queue(root, queue)
-        return _finish_claim(root, req, ident)
+        return _finish_claim(root, req, ident, lease)
 
     if action == "take":
         blocked = _gate_pending(root, ident, getattr(args, "ignore_pending", False))
@@ -1508,6 +1525,12 @@ def cmd_claim(args) -> int:
             if existing:
                 print("TAKEN_BY %s" % existing.get("agent_id", "?"))
                 return 3
+            lease, lease_error = _claim_lease_guard(
+                root, req, "feature/%s" % req, ident, getattr(args, "lease", ""))
+            if lease_error is not None:
+                save_queue(root, queue)
+                print("%s %s" % lease_error)
+                return 3
             claim = {
                 "req": req,
                 "title": next((q.get("title", "") for q in queue if q["req"] == req), ""),
@@ -1517,16 +1540,19 @@ def cmd_claim(args) -> int:
                 "state": "active",
                 "claimed_at": _now(),
             }
+            claim.update(_lease_fields(lease))
             write_json(claim_path(root, req), claim)
             save_queue(root, [q for q in queue if q["req"] != req])
-        return _finish_claim(root, req, ident)
+        return _finish_claim(root, req, ident, lease)
 
     if action == "adopt":
         if not args.req:
             raise GitError("用法: claim adopt REQ-001 [--branch feature/REQ-001]")
-        return _claim_adopt(root, ident, args.req, branch=getattr(args, "branch", ""))
+        return _claim_adopt(root, ident, args.req, branch=getattr(args, "branch", ""),
+                            lease_id=getattr(args, "lease", ""))
     if action == "release":
         req = args.req.upper()
+        released = None
         with FileLock(aw_path(root, "locks", "claims.lock")):
             path = claim_path(root, req)
             claim = read_json(path, None)
@@ -1538,8 +1564,11 @@ def cmd_claim(args) -> int:
                 return 3
             claim["state"] = "released"
             claim["released_at"] = _now()
+            released = dict(claim)
             write_json(aw_path(root, "archive", "%s-%s.json" % (req, _dt.datetime.now().strftime("%Y%m%d%H%M%S"))), claim)
             path.unlink(missing_ok=True)
+        if released:
+            _release_claim_lease(root, released, ident)
         if args.remove_worktree:
             wt = root / ("feature-%s" % req)
             if wt.exists():
@@ -1628,11 +1657,16 @@ def cmd_claim(args) -> int:
     raise GitError("未知 claim 动作: %s" % action)
 
 
-def _claim_adopt(root: Path, ident: dict, req: str, branch: str = "") -> int:
+def _claim_adopt(root: Path, ident: dict, req: str, branch: str = "",
+                 lease_id: str = "") -> int:
     req = req.strip().upper()
     if not re.match(r"^REQ-[A-Z0-9]+(?:-[A-Z0-9]+)*$", req):
         raise GitError("REQ 格式不合法: %s" % req)
     branch = (branch or ("feature/%s" % req)).strip()
+    lease, lease_error = _claim_lease_guard(root, req, branch, ident, lease_id)
+    if lease_error is not None:
+        print("%s %s" % lease_error)
+        return 3
     worktree = root / ("feature-%s" % req)
     with FileLock(aw_path(root, "locks", "claims.lock")):
         claims = load_claims(root)
@@ -1669,20 +1703,24 @@ def _claim_adopt(root: Path, ident: dict, req: str, branch: str = "") -> int:
             "adopted": True,
             "claimed_at": _now(),
         }
+        claim.update(_lease_fields(lease))
         write_json(claim_path(root, req), claim)
         save_queue(root, [q for q in queue if q["req"] != req])
     print("ADOPTED %s" % req)
     print("  agent   : %s" % ident["agent_id"])
     print("  worktree: %s" % worktree)
     print("  branch  : %s" % branch)
+    if lease:
+        print("  lease   : %s (fence %s, expires %s)" % (
+            lease.get("lease_id"), lease.get("fence"), lease.get("expires_at")))
     return 0
 
 
-def _finish_claim(root: Path, req: str, ident: dict) -> int:
+def _finish_claim(root: Path, req: str, ident: dict, lease: dict | None = None) -> int:
     base = "develop"
     try:
         _create_worktree(root, req, base)
-        _write_manifest(root, req, ident)
+        _write_manifest(root, req, ident, lease)
     except (GitError, OSError) as exc:
         queue = load_queue(root)
         claim = read_json(claim_path(root, req), None)
@@ -1697,7 +1735,571 @@ def _finish_claim(root: Path, req: str, ident: dict) -> int:
     print("  agent   : %s" % ident["agent_id"])
     print("  worktree: %s" % (root / ("feature-%s" % req)))
     print("  branch  : feature/%s" % req)
+    if lease:
+        print("  lease   : %s (fence %s, expires %s)" % (
+            lease.get("lease_id"), lease.get("fence"), lease.get("expires_at")))
     return 0
+
+
+# ---------------------------------------------------------------- cross-machine lease
+#
+# .aw/claims 只锁本机。团队模式（有 active Planner + remote）下，跨机认领必须
+# 先由 Planner 在 demand 分支的 dispatch/lease-registry.json 上签发租约。
+# 写入用 push 条件竞争：非快进就重新 fetch、重读、重算，保证同一 REQ 只有一个 active lease。
+
+LEASE_FILE = "dispatch/lease-registry.json"
+LEASE_DEFAULT_TTL = 8 * 3600
+LEASE_MIN_TTL = 60
+LEASE_MAX_TTL = 7 * 24 * 3600
+
+
+def _lease_data(raw) -> dict:
+    data = raw if isinstance(raw, dict) else {}
+    leases = data.get("leases")
+    if not isinstance(leases, list):
+        leases = []
+    data["version"] = int(data.get("version") or 1)
+    data["next_fence"] = max(1, int(data.get("next_fence") or 1))
+    data["leases"] = [x for x in leases if isinstance(x, dict) and x.get("req")]
+    return data
+
+
+def _lease_ts(value) -> float | None:
+    try:
+        return _dt.datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def _lease_iso(seconds_from_now: int = 0) -> str:
+    moment = _dt.datetime.now(_dt.timezone.utc) + _dt.timedelta(seconds=seconds_from_now)
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _lease_normalize(data: dict) -> None:
+    now = time.time()
+    for entry in data["leases"]:
+        if entry.get("state") != "active":
+            continue
+        expires = _lease_ts(entry.get("expires_at"))
+        if expires is None or expires <= now:
+            entry["state"] = "expired"
+            entry["expired_at"] = _lease_iso()
+
+
+def _lease_is_active(entry: dict) -> bool:
+    if entry.get("state") != "active":
+        return False
+    expires = _lease_ts(entry.get("expires_at"))
+    return expires is not None and expires > time.time()
+
+
+def _lease_active_entries(data: dict, req: str = "", agent: str = "",
+                          branch: str = "") -> list[dict]:
+    out = []
+    for entry in data["leases"]:
+        if not _lease_is_active(entry):
+            continue
+        if req and entry.get("req") != req:
+            continue
+        if agent and entry.get("agent") != agent:
+            continue
+        if branch and entry.get("branch") != branch:
+            continue
+        out.append(entry)
+    return out
+
+
+def _lease_find(data: dict, lease_id: str) -> dict | None:
+    for entry in reversed(data["leases"]):
+        if entry.get("lease_id") == lease_id:
+            return entry
+    return None
+
+
+def _lease_latest(data: dict, req: str, states: tuple[str, ...] = ()) -> dict | None:
+    for entry in reversed(data["leases"]):
+        if entry.get("req") != req:
+            continue
+        if states and entry.get("state") not in states:
+            continue
+        return entry
+    return None
+
+
+def _lease_ttl(value: int | None, fallback: int = LEASE_DEFAULT_TTL) -> int:
+    ttl = int(value or fallback or LEASE_DEFAULT_TTL)
+    if ttl < LEASE_MIN_TTL or ttl > LEASE_MAX_TTL:
+        raise GitError("租约 TTL 必须在 %d..%d 秒之间" % (LEASE_MIN_TTL, LEASE_MAX_TTL))
+    return ttl
+
+
+def _lease_branch(value: str, req: str) -> str:
+    branch = (value or "").strip() or ("feature/%s" % req)
+    if branch.startswith(("/", "\\")) or ".." in branch or re.search(r"[A-Za-z]:[\\/]", branch):
+        raise GitError("分支名不合法: %s" % branch)
+    return branch
+
+
+def _lease_registry_path(root: Path) -> Path:
+    return root / "BA" / "dispatch" / "lease-registry.json"
+
+
+def _read_lease_registry(root: Path, fetch: bool = True) -> dict:
+    if not _has_remote(root):
+        raise GitError("LEASE_REQUIRES_REMOTE 跨机租约需要 origin remote；单机请直接 claim。")
+    if fetch:
+        proc = git("fetch", "-q", "origin", "demand", cwd=root, check=False, timeout=20)
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or "").strip()
+            raise GitError("LEASE_FETCH_FAILED 无法读取远端 demand: %s" % detail)
+    shown = git("show", "origin/demand:%s" % LEASE_FILE, cwd=root, check=False)
+    if shown.returncode != 0:
+        return _lease_data({})
+    try:
+        return _lease_data(json.loads(shown.stdout))
+    except ValueError as exc:
+        raise GitError("LEASE_REGISTRY_INVALID %s: %s" % (LEASE_FILE, exc))
+
+
+def _demand_lease_update(root: Path, mutate, commit_message: str,
+                         attempts: int = 5) -> tuple[bool, object]:
+    """在 origin/demand 上做一次 CAS 更新；冲突时 fetch → 重读 → 重算。"""
+    if not _has_remote(root):
+        return False, ("LEASE_REQUIRES_REMOTE",
+                       "跨机租约需要 origin remote；单机请直接 claim。")
+    last = ""
+    for attempt in range(attempts):
+        fetched = git("fetch", "-q", "origin", "demand", cwd=root, check=False, timeout=20)
+        if fetched.returncode != 0:
+            last = (fetched.stderr or fetched.stdout or "").strip()
+            time.sleep(0.3 * (attempt + 1))
+            continue
+        tmp = Path(tempfile.mkdtemp(prefix="aw-lease-"))
+        try:
+            added = git("worktree", "add", "--detach", "--quiet", str(tmp),
+                        "origin/demand", cwd=root, check=False)
+            if added.returncode != 0:
+                last = (added.stderr or added.stdout or "").strip()
+                continue
+            path = tmp / LEASE_FILE
+            data = _lease_data(read_json(path, {}))
+            _lease_normalize(data)
+            error, payload = mutate(data)
+            if error is not None:
+                return False, error
+            if isinstance(payload, dict) and payload.get("_skip"):
+                return True, payload
+            write_json(path, data)
+            ident = ensure_identity(tmp)
+            git(*ident, "add", LEASE_FILE, cwd=tmp)
+            git(*ident, "commit", "-q", "-m", commit_message, cwd=tmp)
+            pushed = git("push", "-q", "origin", "HEAD:refs/heads/demand",
+                         cwd=tmp, check=False, timeout=30)
+            if pushed.returncode == 0:
+                return True, payload
+            last = (pushed.stderr or pushed.stdout or "").strip()
+        finally:
+            git("worktree", "remove", "--force", str(tmp), cwd=root, check=False)
+            shutil.rmtree(tmp, ignore_errors=True)
+        time.sleep(0.4 * (attempt + 1))
+    return False, ("LEASE_CONFLICT",
+                   "连续 %d 次抢不到 demand 更新；先 git pull --rebase origin demand 再试。%s"
+                   % (attempts, last))
+
+
+def _team_requires_lease(root: Path) -> bool:
+    if not _has_remote(root):
+        return False
+    return any(
+        str(a.get("role") or "") == "planner" and str(a.get("status") or "active") == "active"
+        for a in load_roster(root)
+    )
+
+
+def _planner_ids(root: Path) -> list[str]:
+    return [
+        str(a["id"]) for a in load_roster(root)
+        if str(a.get("role") or "") == "planner"
+        and str(a.get("status") or "active") == "active"
+    ]
+
+
+def _is_planner(root: Path, ident: dict) -> bool:
+    entry = next((a for a in load_roster(root) if a.get("id") == ident.get("agent_id")), None)
+    return bool(entry and entry.get("role") == "planner"
+                and entry.get("status", "active") == "active")
+
+
+def _assert_planner(root: Path, ident: dict) -> None:
+    if not _is_planner(root, ident):
+        raise GitError("PLANNER_ONLY 只有 active Planner 可以签发或强制回收租约。")
+    if any(a.get("role") == "planner" and a.get("status", "active") == "active"
+           and a.get("token_hash") for a in load_roster(root)):
+        supplied = (os.environ.get("AW_AGENT_TOKEN") or "").strip()
+        if not planner_token_ok(root, supplied):
+            raise GitError("BAD_TOKEN 需要 active Planner 的令牌才能签发租约。")
+
+
+def _lease_target(root: Path, agent: str) -> dict | None:
+    return next((a for a in load_roster(root) if a.get("id") == agent), None)
+
+
+def _lease_notify(root: Path, ident: dict, to: list[str], msg_type: str,
+                  subject: str, body: str) -> None:
+    recipients = [x for x in to if x]
+    if not recipients:
+        return
+    try:
+        validate_recipients(root, recipients, [])
+        meta = {
+            "id": _msg_id(), "from": ident["agent_id"], "to": recipients, "cc": [],
+            "at": _now_utc(), "type": msg_type, "body": body[:2000],
+            "ref": "", "contract": "", "version": "", "deadline": "",
+            "thread": "", "priority": "p2", "subject": subject,
+            "expect": "none", "reply_by": "",
+        }
+        result = _deliver_message(root, meta)
+        if result.get("bus") == "queued" and not result.get("mqtt"):
+            print("warn: 租约通知未送达（已排队），稍后 msg flush", file=sys.stderr)
+    except Exception as exc:
+        print("warn: 租约通知失败（租约本身已生效）: %s" % exc, file=sys.stderr)
+
+
+def _claim_lease_guard(root: Path, req: str, branch: str, ident: dict,
+                       lease_id: str) -> tuple[dict | None, tuple[str, str] | None]:
+    if not _team_requires_lease(root):
+        return None, None
+    if not lease_id:
+        return None, (
+            "LEASE_REQUIRED",
+            "团队模式必须先申请租约：aw.py lease request %s，"
+            "Planner 执行 lease grant 后再带 --lease 认领。" % req,
+        )
+    try:
+        data = _read_lease_registry(root, fetch=True)
+    except GitError as exc:
+        return None, ("LEASE_FETCH_FAILED", str(exc))
+    entry = _lease_find(data, lease_id)
+    if entry is None:
+        return None, ("LEASE_NOT_FOUND", "找不到租约 %s" % lease_id)
+    if not _lease_is_active(entry):
+        return None, ("LEASE_INACTIVE", "租约 %s 已过期或已释放。" % lease_id)
+    if entry.get("agent") != ident.get("agent_id"):
+        return None, ("LEASE_AGENT_MISMATCH",
+                      "租约 %s 属于 %s，不是 %s。" % (
+                          lease_id, entry.get("agent"), ident.get("agent_id")))
+    if entry.get("req") != req:
+        return None, ("LEASE_REQ_MISMATCH",
+                      "租约 %s 对应 %s，不是 %s。" % (lease_id, entry.get("req"), req))
+    if branch and entry.get("branch") and entry.get("branch") != branch:
+        return None, ("LEASE_BRANCH_MISMATCH",
+                      "租约 %s 绑定 %s，不是 %s。" % (
+                          lease_id, entry.get("branch"), branch))
+    return entry, None
+
+
+def _lease_fields(lease: dict | None) -> dict:
+    if not lease:
+        return {}
+    return {
+        "lease_id": lease.get("lease_id", ""),
+        "lease_fence": lease.get("fence", 0),
+        "lease_expires_at": lease.get("expires_at", ""),
+    }
+
+
+def _release_claim_lease(root: Path, claim: dict, ident: dict) -> None:
+    lease_id = str(claim.get("lease_id") or "")
+    if not lease_id or not _has_remote(root):
+        return
+    req = str(claim.get("req") or "")
+
+    def mutate(data):
+        entry = _lease_find(data, lease_id)
+        if entry is None or entry.get("state") != "active":
+            return None, {"_skip": True}
+        if ident.get("agent_id") != entry.get("agent") and not _is_planner(root, ident):
+            return ("LEASE_DENIED", "不能释放别人的租约 %s。" % lease_id), {}
+        entry["state"] = "released"
+        entry["released_at"] = _lease_iso()
+        entry["released_by"] = ident.get("agent_id")
+        entry["release_reason"] = "claim-release"
+        return None, entry
+
+    ok, payload = _demand_lease_update(
+        root, mutate, "[Lease] release %s %s" % (req, lease_id))
+    if ok:
+        if not (isinstance(payload, dict) and payload.get("_skip")):
+            print("LEASE_RELEASED %s %s" % (lease_id, req))
+    else:
+        code, detail = payload if isinstance(payload, tuple) else ("LEASE_RELEASE_FAILED", "")
+        print("warn: %s %s；lease 仍占用，Planner 可 lease release %s --force"
+              % (code, detail, req), file=sys.stderr)
+
+
+def _print_lease_entries(entries: list[dict], as_json: bool, req: str = "") -> None:
+    if as_json:
+        print(json.dumps({"req": req, "entries": entries}, ensure_ascii=False, indent=2))
+        return
+    if not entries:
+        print("（无租约记录）")
+        return
+    _table(
+        ["state", "REQ", "agent", "lease", "fence", "expires", "requested"],
+        [[e.get("state", ""), e.get("req", ""), e.get("agent", ""),
+          (e.get("lease_id") or "-"), str(e.get("fence") or "-"),
+          (e.get("expires_at") or "-")[:19], (e.get("requested_at") or "-")[:19]]
+         for e in entries],
+    )
+
+
+def cmd_lease(args) -> int:
+    _reject_subagent("lease")
+    root = repo_root()
+    action = args.action
+    req = (args.req or "").strip().upper()
+
+    if action == "list":
+        try:
+            data = _read_lease_registry(root, fetch=not getattr(args, "no_fetch", False))
+        except GitError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        _lease_normalize(data)
+        entries = data["leases"]
+        if not getattr(args, "all", False):
+            entries = [e for e in entries if e.get("state") in ("active", "pending")]
+        if getattr(args, "json", False):
+            print(json.dumps({"version": data["version"], "next_fence": data["next_fence"],
+                              "leases": entries}, ensure_ascii=False, indent=2))
+        else:
+            _print_lease_entries(list(reversed(entries)), False)
+        return 0
+
+    if action == "show":
+        if not req:
+            raise GitError("用法: aw.py lease show REQ-001")
+        try:
+            data = _read_lease_registry(root, fetch=not getattr(args, "no_fetch", False))
+        except GitError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        _lease_normalize(data)
+        entries = [e for e in data["leases"] if e.get("req") == req]
+        _print_lease_entries(list(reversed(entries)), getattr(args, "json", False), req)
+        return 0 if entries else 3
+
+    ident = resolve_identity(root, role="planner" if action == "grant" else "ba")
+    if action in ("request", "grant", "renew", "release") and not req:
+        raise GitError("用法: aw.py lease %s REQ-001" % action)
+    if not re.match(r"^REQ-[A-Z0-9]+(?:-[A-Z0-9]+)*$", req):
+        raise GitError("REQ 格式不合法: %s" % req)
+
+    if action == "request":
+        me = _lease_target(root, ident["agent_id"])
+        if (not me or me.get("role") != "ba"
+                or me.get("status", "active") != "active"):
+            print("LEASE_SENDER_INVALID 只有已注册且 active 的 BA 可以申请租约。")
+            return 3
+        planners = _planner_ids(root)
+        if not planners:
+            print("NO_ACTIVE_PLANNER 没有 active Planner；单机直接 claim，不需要租约。")
+            return 3
+        ttl = _lease_ttl(getattr(args, "ttl", 0))
+        branch = _lease_branch(getattr(args, "branch", ""), req)
+        note = (getattr(args, "note", "") or "").strip()
+        request_id = "Q-%s-%s" % (
+            _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%d%H%M%S"),
+            secrets.token_hex(2))
+
+        def mutate(data):
+            held = _lease_active_entries(data, req=req)
+            if held:
+                h = held[0]
+                return ("LEASE_HELD", "%s 已由 %s 持有到 %s。" % (
+                    req, h.get("agent"), h.get("expires_at"))), {}
+            busy = _lease_active_entries(data, agent=ident["agent_id"])
+            if busy:
+                b = busy[0]
+                return ("AGENT_BUSY", "%s 已持有 %s；WIP=1。" % (
+                    ident["agent_id"], b.get("req"))), {}
+            for entry in data["leases"]:
+                if (entry.get("state") == "pending" and entry.get("req") == req
+                        and entry.get("agent") == ident["agent_id"]):
+                    return None, {"_skip": True, "request": entry, "existing": True}
+            entry = {
+                "request_id": request_id, "req": req, "agent": ident["agent_id"],
+                "branch": branch, "ttl_s": ttl, "state": "pending",
+                "requested_at": _lease_iso(), "note": note,
+            }
+            data["leases"].append(entry)
+            return None, {"request": entry, "existing": False}
+
+        ok, payload = _demand_lease_update(
+            root, mutate, "[Lease] request %s -> %s" % (req, ident["agent_id"]))
+        if not ok:
+            code, detail = payload if isinstance(payload, tuple) else ("LEASE_REQUEST_FAILED", "")
+            print("%s %s" % (code, detail))
+            return 3
+        request = payload.get("request") if isinstance(payload, dict) else None
+        if not request:
+            print("LEASE_REQUEST_FAILED 没有拿到请求记录")
+            return 3
+        print("LEASE_REQUEST %s %s" % (request.get("request_id"), req))
+        if not payload.get("existing"):
+            _lease_notify(
+                root, ident, planners, "fyi", "LEASE %s" % req,
+                "BA %s 申请 %s 租约（branch=%s, ttl=%ss）；"
+                "Planner 执行 aw.py lease grant %s。" % (
+                    ident["agent_id"], req, branch, ttl, req))
+        return 0
+
+    if action == "grant":
+        _assert_planner(root, ident)
+        target = (getattr(args, "to", "") or "").strip()
+        branch_arg = (getattr(args, "branch", "") or "").strip()
+        ttl_arg = int(getattr(args, "ttl", 0) or 0)
+        note = (getattr(args, "note", "") or "").strip()
+
+        def mutate(data):
+            held = _lease_active_entries(data, req=req)
+            if held:
+                h = held[0]
+                return ("LEASE_HELD", "%s 已由 %s 持有到 %s。" % (
+                    req, h.get("agent"), h.get("expires_at"))), {}
+            pending = [
+                e for e in data["leases"]
+                if e.get("state") == "pending" and e.get("req") == req
+            ]
+            if target:
+                chosen = next((e for e in pending if e.get("agent") == target), None)
+                assignee = target
+            else:
+                chosen = sorted(pending, key=lambda e: e.get("requested_at") or "")[0] if pending else None
+                assignee = (chosen or {}).get("agent", "")
+            if not assignee:
+                return ("NO_LEASE_REQUEST",
+                        "没有待批准的租约申请；先让 BA 执行 lease request %s。" % req), {}
+            entry = _lease_target(root, assignee)
+            if not entry or entry.get("status", "active") != "active":
+                return ("TARGET_NOT_ACTIVE", "目标 agent %s 不在 active 名册。" % assignee), {}
+            if entry.get("role") != "ba":
+                return ("TARGET_NOT_BA", "目标 %s 的角色是 %s，租约只发给 BA。" % (
+                    assignee, entry.get("role"))), {}
+            busy = _lease_active_entries(data, agent=assignee)
+            if busy:
+                b = busy[0]
+                return ("AGENT_BUSY", "%s 已持有 %s；WIP=1。" % (assignee, b.get("req"))), {}
+            branch = _lease_branch(branch_arg or (chosen or {}).get("branch", ""), req)
+            branch_busy = _lease_active_entries(data, branch=branch)
+            if branch_busy:
+                b = branch_busy[0]
+                return ("BRANCH_BUSY", "%s 已绑定 %s。" % (branch, b.get("req"))), {}
+            fence = int(data.get("next_fence") or 1)
+            data["next_fence"] = fence + 1
+            lease_id = "L-%04d-%s" % (fence, secrets.token_hex(3))
+            if chosen is None:
+                chosen = {
+                    "request_id": "", "req": req, "agent": assignee,
+                    "requested_at": _lease_iso(),
+                }
+                data["leases"].append(chosen)
+            ttl = _lease_ttl(ttl_arg or int(chosen.get("ttl_s") or 0))
+            chosen.update({
+                "kind": "lease", "req": req, "agent": assignee, "lease_id": lease_id,
+                "fence": fence, "state": "active", "granted_at": _lease_iso(),
+                "granted_by": ident["agent_id"], "expires_at": _lease_iso(ttl),
+                "ttl_s": ttl, "branch": branch, "note": note or chosen.get("note", ""),
+            })
+            for other in pending:
+                if other is not chosen:
+                    other["state"] = "denied"
+                    other["denied_at"] = _lease_iso()
+                    other["denied_by"] = ident["agent_id"]
+            return None, chosen
+
+        ok, payload = _demand_lease_update(
+            root, mutate, "[Lease] grant %s -> %s" % (req, target or "pending"))
+        if not ok:
+            code, detail = payload if isinstance(payload, tuple) else ("LEASE_GRANT_FAILED", "")
+            print("%s %s" % (code, detail))
+            return 3
+        lease = payload if isinstance(payload, dict) else {}
+        print("LEASED %s %s -> %s expires=%s fence=%s" % (
+            lease.get("lease_id"), req, lease.get("agent"),
+            lease.get("expires_at"), lease.get("fence")))
+        _lease_notify(
+            root, ident, [str(lease.get("agent") or "")], "decision",
+            "LEASE %s granted" % req,
+            "Planner %s 已签发 %s：lease_id=%s, branch=%s, expires=%s。"
+            "认领时带 --lease %s。" % (
+                ident["agent_id"], req, lease.get("lease_id"), lease.get("branch"),
+                lease.get("expires_at"), lease.get("lease_id")))
+        return 0
+
+    if action == "renew":
+        ttl_arg = int(getattr(args, "ttl", 0) or 0)
+
+        def mutate(data):
+            entry = _lease_latest(data, req, ("active",))
+            if not entry or not _lease_is_active(entry):
+                return ("NO_ACTIVE_LEASE", "%s 没有 active 租约。" % req), {}
+            if ident["agent_id"] != entry.get("agent") and not _is_planner(root, ident):
+                return ("LEASE_DENIED", "不能续别人的租约。"), {}
+            ttl = _lease_ttl(ttl_arg or int(entry.get("ttl_s") or 0))
+            entry["expires_at"] = _lease_iso(ttl)
+            entry["renewed_at"] = _lease_iso()
+            entry["renewed_by"] = ident["agent_id"]
+            entry["ttl_s"] = ttl
+            return None, entry
+
+        ok, payload = _demand_lease_update(
+            root, mutate, "[Lease] renew %s" % req)
+        if not ok:
+            code, detail = payload if isinstance(payload, tuple) else ("LEASE_RENEW_FAILED", "")
+            print("%s %s" % (code, detail))
+            return 3
+        lease = payload if isinstance(payload, dict) else {}
+        print("LEASE_RENEWED %s %s expires=%s" % (
+            lease.get("lease_id"), req, lease.get("expires_at")))
+        return 0
+
+    if action == "release":
+        claim = read_json(claim_path(root, req), None)
+        if (claim and claim.get("state") in CLAIM_STATES and not getattr(args, "force", False)):
+            print("CLAIM_STILL_HELD %s；先 aw.py claim release %s（会同步释放租约）" % (req, req))
+            return 3
+
+        def mutate(data):
+            entry = _lease_latest(data, req, ("active",))
+            if not entry or not _lease_is_active(entry):
+                return ("NO_ACTIVE_LEASE", "%s 没有 active 租约。" % req), {}
+            if ident["agent_id"] != entry.get("agent") and not _is_planner(root, ident):
+                return ("LEASE_DENIED", "不能释放别人的租约。"), {}
+            if getattr(args, "force", False) and _is_planner(root, ident):
+                entry["state"] = "revoked"
+                entry["revoked_at"] = _lease_iso()
+                entry["revoked_by"] = ident["agent_id"]
+            else:
+                entry["state"] = "released"
+                entry["released_at"] = _lease_iso()
+                entry["released_by"] = ident["agent_id"]
+            entry["release_reason"] = (getattr(args, "note", "") or "").strip()
+            return None, entry
+
+        ok, payload = _demand_lease_update(
+            root, mutate, "[Lease] release %s" % req)
+        if not ok:
+            code, detail = payload if isinstance(payload, tuple) else ("LEASE_RELEASE_FAILED", "")
+            print("%s %s" % (code, detail))
+            return 3
+        lease = payload if isinstance(payload, dict) else {}
+        print("LEASE_RELEASED %s %s state=%s" % (
+            lease.get("lease_id"), req, lease.get("state")))
+        return 0
+
+    raise GitError("未知 lease 动作: %s" % action)
 
 
 HANDOFF_VERSION = 1
@@ -5003,6 +5605,7 @@ def cmd_upgrade(args) -> int:
         ("BA/dispatch/rules.md", "dispatch-rules.md.tpl"),
         ("BA/dispatch/agent-registry.md", "agent-registry.md.tpl"),
         ("BA/dispatch/req-registry.md", "req-registry.md.tpl"),
+        ("BA/dispatch/lease-registry.json", "lease-registry.json.tpl"),
         ("BA/dispatch/cleanup-log.md", "cleanup-log.md.tpl"),
         ("Deploy/README.md", "deploy-readme.md.tpl"),
     ]
@@ -5163,7 +5766,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_claim.add_argument("--repair", action="store_true")
     p_claim.add_argument("--ignore-unread", action="store_true", help="忽略未读消息强制认领")
     p_claim.add_argument("--ignore-pending", action="store_true", help="忽略未回复消息强制认领")
+    p_claim.add_argument("--lease", default="", help="跨机认领使用的 Planner 租约 id")
     p_claim.set_defaults(func=cmd_claim)
+
+    p_lease = sub.add_parser("lease", help="跨机认领租约（Planner 签发，BA 申请后认领）")
+    p_lease.add_argument("action", choices=["request", "grant", "renew", "release",
+                                            "list", "show"])
+    p_lease.add_argument("req", nargs="?", default="")
+    p_lease.add_argument("--to", default="", help="grant 指定 BA；缺省取最早的 pending 申请")
+    p_lease.add_argument("--ttl", type=int, default=0, help="租约秒数，默认 28800（8h）")
+    p_lease.add_argument("--branch", default="", help="绑定分支，默认 feature/<REQ>")
+    p_lease.add_argument("--note", default="")
+    p_lease.add_argument("--force", action="store_true", help="Planner 强制回收 active 租约")
+    p_lease.add_argument("--json", action="store_true")
+    p_lease.add_argument("--all", action="store_true", help="list 显示历史记录")
+    p_lease.add_argument("--no-fetch", action="store_true", help="读取本地 origin/demand")
+    p_lease.set_defaults(func=cmd_lease)
 
     p_agent = sub.add_parser("agent", help="查看/绑定当前 agent 身份")
     p_agent.add_argument("action",
@@ -5368,7 +5986,7 @@ def main(argv: list[str] | None = None) -> int:
         os.environ["AW_NO_BIND"] = "1"
     if getattr(args, "agent_token", None):
         os.environ["AW_AGENT_TOKEN"] = args.agent_token
-    if getattr(args.func, "__name__", "") in ("cmd_agent", "cmd_claim"):
+    if getattr(args.func, "__name__", "") in ("cmd_agent", "cmd_claim", "cmd_lease"):
         os.environ["AW_MAP_WRITE"] = "1"
     try:
         return args.func(args)

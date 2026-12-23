@@ -41,7 +41,7 @@ def _arg_value(flag: str) -> str:
 
 
 AGENT = (_arg_value("--agent") or os.environ.get("AW_AGENT_ID") or "").strip()
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 PROTOCOL = "2024-11-05"
 _NOTIFY_FLAG = (os.environ.get("AW_MCP_NOTIFY") or "").strip().lower()
 _SUBAGENT = (os.environ.get("AW_SUBAGENT") or os.environ.get("AW_NO_MSG") or "").strip().lower() in ("1", "true", "yes", "on")
@@ -170,11 +170,29 @@ TOOLS = [
          {"force": BOOL, "keep_binding": BOOL}),
     tool("next_req", "计算下一个 REQ 编号；reserve=true 时在 demand 上占位",
          {"reserve": BOOL}),
+    tool("lease_request", "BA 向 Planner 申请跨机认领租约",
+         {"req": STR, "ttl": INT, "branch": STR, "note": STR}, ["req"]),
+    tool("lease_grant", "Planner 签发租约；缺省取该 REQ 最早的 pending 申请",
+         {"req": STR, "to": {**STR, "description": "指定 BA；省略则取最早申请"},
+          "ttl": INT, "branch": STR, "note": STR}, ["req"]),
+    tool("lease_renew", "续租；owner 或 Planner 可操作",
+         {"req": STR, "ttl": INT}, ["req"]),
+    tool("lease_release", "释放租约；owner 或 Planner 可操作",
+         {"req": STR, "force": BOOL, "note": STR}, ["req"]),
+    tool("lease_list", "查看共享租约（active/pending，all=true 含历史）",
+         {"json": BOOL, "all": BOOL, "no_fetch": BOOL}),
+    tool("lease_show", "查看单个 REQ 的租约历史",
+         {"req": STR, "json": BOOL, "no_fetch": BOOL}, ["req"]),
     tool("claim_next", "原子认领队首需求；已有认领、未读或欠回复时拒绝",
          {"ignore_unread": {**BOOL, "description": "忽略未读消息强制认领"},
-          "ignore_pending": {**BOOL, "description": "忽略未回复消息强制认领"}}),
+          "ignore_pending": {**BOOL, "description": "忽略未回复消息强制认领"},
+          "lease": {**STR, "description": "团队模式必填：Planner 签发的租约 id"}}),
     tool("claim_take", "认领指定需求（同样受 WIP=1 限制）",
-         {"req": STR, "ignore_pending": BOOL}, ["req"]),
+         {"req": STR, "ignore_pending": BOOL,
+          "lease": {**STR, "description": "团队模式必填：Planner 签发的租约 id"}}, ["req"]),
+    tool("claim_adopt", "认领已存在的需求分支并创建 worktree（远端交接常用）",
+         {"req": STR, "branch": STR,
+          "lease": {**STR, "description": "团队模式必填：Planner 签发的租约 id"}}, ["req"]),
     tool("claim_release", "释放认领；可选回收 worktree",
          {"req": STR, "remove_worktree": BOOL, "force": BOOL}, ["req"]),
     tool("claim_list", "列出当前所有认领", {}),
@@ -269,17 +287,64 @@ def build_argv(name: str, args: dict) -> list[str]:
         return argv
     if name == "next_req":
         return ["next-req"] + (["--reserve"] if a.get("reserve") else [])
+    if name == "lease_request":
+        argv = ["lease", "request", a["req"]]
+        for key in ("ttl", "branch", "note"):
+            if a.get(key):
+                argv += ["--" + key, str(a[key])]
+        return argv
+    if name == "lease_grant":
+        argv = ["lease", "grant", a["req"]]
+        for key in ("to", "ttl", "branch", "note"):
+            if a.get(key):
+                argv += ["--" + key, str(a[key])]
+        return argv
+    if name == "lease_renew":
+        argv = ["lease", "renew", a["req"]]
+        if a.get("ttl"):
+            argv += ["--ttl", str(a["ttl"])]
+        return argv
+    if name == "lease_release":
+        argv = ["lease", "release", a["req"]]
+        if a.get("force"):
+            argv.append("--force")
+        if a.get("note"):
+            argv += ["--note", str(a["note"])]
+        return argv
+    if name == "lease_list":
+        argv = ["lease", "list"]
+        for key in ("json", "all", "no_fetch"):
+            if a.get(key):
+                argv.append("--" + key.replace("_", "-"))
+        return argv
+    if name == "lease_show":
+        argv = ["lease", "show", a["req"]]
+        for key in ("json", "no_fetch"):
+            if a.get(key):
+                argv.append("--" + key.replace("_", "-"))
+        return argv
     if name == "claim_next":
         argv = ["claim", "next"]
         if a.get("ignore_unread"):
             argv.append("--ignore-unread")
         if a.get("ignore_pending"):
             argv.append("--ignore-pending")
+        if a.get("lease"):
+            argv += ["--lease", str(a["lease"])]
         return argv
     if name == "claim_take":
         argv = ["claim", "take", a["req"]]
         if a.get("ignore_pending"):
             argv.append("--ignore-pending")
+        if a.get("lease"):
+            argv += ["--lease", str(a["lease"])]
+        return argv
+    if name == "claim_adopt":
+        argv = ["claim", "adopt", a["req"]]
+        if a.get("branch"):
+            argv += ["--branch", str(a["branch"])]
+        if a.get("lease"):
+            argv += ["--lease", str(a["lease"])]
         return argv
     if name == "claim_release":
         argv = ["claim", "release", a["req"]]

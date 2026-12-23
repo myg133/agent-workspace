@@ -117,31 +117,21 @@ QA 失败或 BA 退回时，新 Dev：
 5. 不把 bug 标为 closed，关闭由 QA 复验、BA 提交；
 6. 重新跑快速门禁，更新报告，再次 handoff。
 
-## 7. Step 6 PR 与回收
+## 7. Step 6 交付与回收
 
-QA 通过后，由 **BA 触发** PR 动作：
+QA 通过后，Dev 只把分支名、HEAD SHA、改动文件、测试结果和遗留项交回 BA：
 
-- 可以重新 spawn 一个短 Dev 执行 `git push` / 建 PR；
-- 或由 BA 在获得授权后执行；
-- 不要假设原 Dev 进程还在。
-
-```bash
-git push -u origin feature/REQ-001
-# 创建 PR → develop（标题带 REQ-xxx）
-# 合并后：
-cd <repo-root>
-git worktree remove feature-REQ-001
-git branch -d feature/REQ-001
-git push origin --delete feature/REQ-001
-```
-
-回收后通知 BA，由 BA 把 `已验证 → 已完成`。
+- Dev **不 push**、不建 MR、不 merge；远端操作由 Planner 按 [ci-cd.md](../lifecycle/ci-cd.md) 执行；
+- BA 汇总后交 Planner，Planner push 并建 MR 到 `develop`；
+- 合并后由 BA 按 [cleanup.md](../lifecycle/cleanup.md) 回收本地 worktree/本地分支；远端分支由 Planner 删除；
+- Dev 不等待合并结果，交回即退出。
 
 ## 8. 硬规则
 
 - **不直接使用 bus**：需要对外同步就告诉 BA，由 BA 发消息。
 - **不等待 QA/CI**：交回即退出；等待是 BA 的状态机。
-- 不 merge、不 rebase develop 到 feature 分支上"顺手修别人的冲突"（先问 BA）。
+- 不 push 代码分支、不建 MR、不 merge；远端操作归 Planner。
+- 不 rebase develop 到 feature 分支上"顺手修别人的冲突"（先问 BA）。
 - 圈复杂度 ≤ 10，认知复杂度 ≤ 15。
 - 不提交 secrets / 大二进制。
 - 临时文件/导出只写当前 worktree 或 `<repo-root>/.aw/{tmp,exports}/`；禁止写 `C:/tmp`、`D:/tmp`、`%TEMP%`、Desktop、Downloads。

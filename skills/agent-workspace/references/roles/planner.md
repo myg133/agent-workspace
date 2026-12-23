@@ -191,13 +191,34 @@ agent_publish {}                                    # 推送到 demand，其他�
 - **一次只推一个优先级变更**：频繁调序会让所有 BA 空转。
 - **不绕过 BA 派 Dev**：派单权在 BA。
 
+### 6.1 代码远端与 CI/CD 门禁
+
+- Planner 独占业务代码分支的远端写操作：push 需求/修复/集成分支、创建与合并 MR、删除远端代码分支、取消自己分支上已过期的流水线。
+- `Deploy/` 分支仍由 Deploy 角色按部署流程推送，不在 Planner 的代码分支写入权内。
+- BA/Dev/QA 只交本地提交与证据；BA 仍独占 `demand` 分支的状态/台账提交。
+- 合并前按 [ci-cd.md](../lifecycle/ci-cd.md) 确认：分支未落后 `develop`、父流水线与全部 bridge 子流水线通过、项目画像的附加门禁通过。
+- 禁止直接 push `develop`/`release`/`test`/`main`，禁止 force push 共享分支。
+- 合并后确认 `develop` 流水线与开发环境部署；通知 BA 更新台账、QA 复验、回收 worktree。
+- 无 active Planner 时，BA 可按 `ci-cd.md` 的例外代行，但必须有用户授权记录。
+
+### 6.2 跨机认领租约
+
+- Planner 是跨机租约的唯一签发者：`lease request` 由 BA 发，`lease grant` 由 Planner 执行；
+- 一个 REQ 只签一个 active 租约，一个 BA 同时只持一个 active 租约；发现冲突先 `lease show REQ`，不要手改 `dispatch/lease-registry.json`；
+- 签发前确认 `lease list` 没有同一 REQ/同一 BA 的 active 租约；`lease grant` 会自动检查并拒绝；
+- 目标 BA 长时间无响应时用 `lease release REQ --force` 回收，再按新申请重新签发；
+- 长期任务到期前由 owner `lease renew`；Planner 巡检时关注 `lease list` 的到期时间；
+- 租约是认领互斥，不是代码写入权；代码分支 push/MR 仍按 6.1 执行。
+
 ## 7. 工具
 
-没有 Planner 专属命令，用同一套：
-
-所有调用都带 `agent_id` 与 `token`：
+除跨机租约签发外，用同一套工具。所有调用都带 `agent_id` 与 `token`：
 
 ```text
+lease_list {}
+lease_show {"req": "REQ-003"}
+lease_grant {"req": "REQ-003"}
+lease_release {"req": "REQ-003", "force": true}
 claim_list {}
 contract_check {}
 audit {}

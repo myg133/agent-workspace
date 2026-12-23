@@ -146,8 +146,23 @@ queue_add {"req": "REQ-004", "title": "..."}
 queue_sync {}
 ```
 
-> `BA/dispatch/req-registry.md` 和 `agent-registry.md` 现在是**只读快照**，
-> 认领的真相在 `<repo-root>/.aw/claims/`。不要再靠编辑表格来认领。
+团队模式（有 `origin` + active Planner）跨机认领必须先拿租约：
+
+```text
+lease_request {"req": "REQ-003"}
+lease_grant {"req": "REQ-003"}
+lease_renew {"req": "REQ-003"}
+claim_take {"req": "REQ-003", "lease": "L-0001-xxxxxx"}
+claim_adopt {"req": "REQ-003", "lease": "L-0001-xxxxxx"}
+```
+
+- `lease request` 由 BA 发起，Planner 签发；没有租约时 `claim next/take/adopt` 会返回 `LEASE_REQUIRED`；
+- 长期任务在到期前 `lease renew`；完成时先 `claim release`，租约会同步释放；
+- 不要用 `--force`、复制 `.aw` 或共用盘绕过租约；详见 `references/global/leases.md`。
+
+> `BA/dispatch/req-registry.md` 和 `agent-registry.md` 现在是**只读快照**。
+> 本机认领的真相在 `<repo-root>/.aw/claims/`；团队模式的跨机互斥真相在
+> `BA/dispatch/lease-registry.json`（由 `aw.py lease` 维护）。不要手工改这两个表。
 
 ## 4.1 与其他 BA 沟通
 
@@ -218,7 +233,7 @@ git push origin demand
 | 触发 | 动作 |
 |------|------|
 | Dev 报完成 | `进行中 → 待验证`，派 QA Pre-merge；Dev 已退出，不再等待 |
-| QA 报告通过 | `待验证 → 已验证`；BA 触发 PR（可 spawn 短 Dev 或授权后自己 push） |
+| QA 报告通过 | `待验证 → 已验证`；BA 把分支/HEAD/基线/测试结果交 Planner，由 Planner push 并开 MR（无 active Planner 时按 [ci-cd.md](../lifecycle/ci-cd.md) 例外） |
 | QA 报告不通过 | `待验证 → 已退回`，写 `return_reason`；**spawn 新 Dev**，只带 report + return_reason |
 | PR 合并 + Post-merge 通过 | `已验证 → 已完成`，回收 worktree |
 | 用户取消 | `* → 已取消`，强制回收 |
@@ -240,7 +255,7 @@ git push origin demand
 ```text
 claim_release {"req": "REQ-003", "remove_worktree": true}
 git branch -d feature/REQ-003
-git push origin --delete feature/REQ-003
+# 远端分支删除归 Planner；无 active Planner 时按 ci-cd.md 例外处理
 ```
 
 `claim release` 会检查工作区是否干净：有未提交改动时保留 worktree 并提示，
@@ -265,6 +280,7 @@ git push origin --delete feature/REQ-003
 - 不给同一个 worktree 派第二个需求。
 - 子 Agent 的 briefing 必须自包含，且带绝对路径。
 - 导出/截图/日志写 `<repo-root>/.aw/exports/<REQ>/`；临时文件写 `.aw/tmp/`；禁止写盘根、`%TEMP%`、Desktop、Downloads。
+- 代码分支的 `push` / MR / `merge` / 远端 `--delete` 归 Planner（无 active Planner 时按 [ci-cd.md](../lifecycle/ci-cd.md) 例外）；BA 只 push 自己负责的 `demand` 状态/台账提交。
 - `push` / `merge` / `--delete` 属于外部可见动作，用户未预授权时先确认。
 - 需求编号不复用；取消的需求保留占位行。
 - QA 维护 bug 内容并由 BA 提交；当前 REQ 未关闭 P0/P1 不得进入 `已验证`，发布前全局不得有未关闭 P0/P1。

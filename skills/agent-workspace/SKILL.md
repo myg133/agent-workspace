@@ -3,7 +3,7 @@ name: agent-workspace
 description: 多 Agent（multi-agent）协作工作区规范（workspace / single 双模式；Git worktree、claim、handoff、WIP=1、MCP、bus、MQTT）。用于初始化/迁移 code/BA/Deploy 平铺 worktree，管理 develop/feature/REQ/release/hotfix 分支与 demand/deploy/bus 线，按 Planner/BA/Guide/Dev/QA/Deploy/Explore/Notifier 分工，执行 WIP=1 认领、队列、handoff/resume、状态/REQ 编号、缺陷台账、消息、wake、worktree 回收、发布/回滚。single 用于不改代码布局、独立 docs 仓库 + 本地 .aw 的双仓项目。用户提到多 Agent、多需求并行、worktree、认领、交接、分支污染、工作区迁移、发布/回滚时使用；普通单 Agent 自己编码（没有 BA/Planner 角色）、一次性脚本、纯 review 不适用。
 metadata:
   short-description: 多 Agent 协作工作区（workspace/single）
-  version: 2.10.2
+  version: 2.12.0
 ---
 
 # Agent Workspace
@@ -60,6 +60,8 @@ metadata:
 11. **新代码过原生 Lint**：JS/TS 用 ESLint，Python 用 Ruff，Go 用 golangci-lint；Rust 用 clippy/fmt，构建必须走 sccache + cargo-sweep；不放宽规则来通过。
 12. **BA 不自己实现/测试/部署**：实现必须 spawn Dev，验证派 QA，发布派 Deploy；单文件、10 轮内完成都不是例外。
 13. **缺陷台账**：QA 在 `BA/bugs/`（single 为 `<docs_root>/bugs/`）维护 `buglist.md` 与 `BUG-xxx/` 内容，BA 提交；未关闭 P0/P1 阻塞合并/发布。
+14. **代码远端写操作归 Planner**：代码分支的 push、MR、合并与远端删除由 Planner 独占；BA/Dev/QA 只交本地提交、分支与 HEAD。CI 绿 = 父流水线 + 所有 bridge 子流水线通过；详见 [分支与 CI/CD 门禁](references/lifecycle/ci-cd.md)。
+15. **跨机认领先拿租约**：团队模式（有 `origin` 且有 active Planner）下，BA 先 `lease request`，Planner `lease grant`，BA 再带 `--lease` 执行 `claim next/take/adopt`；本地 `.aw` 锁只保证同机互斥，不能代替租约；详见 [跨机认领租约](references/global/leases.md)。
 
 共享细节：
 
@@ -68,6 +70,7 @@ metadata:
 - [非代码交付与协作纪律](references/global/delivery.md)
 - [测试预算](references/global/testing.md)
 - [缺陷台账](references/global/bugs.md)
+- [分支与 CI/CD 门禁](references/lifecycle/ci-cd.md)
 - [会话预算](references/global/session-budget.md)
 - [探索权唯一](references/global/exploration.md)
 - [任务预检](references/global/task-sizing.md)
@@ -75,6 +78,7 @@ metadata:
 - [写入边界](references/global/paths.md)（workspace 路径；single 用 [layout](references/single/layout.md)）
 - [通信层 Port/Adapter](references/comm/README.md)
 - [消息机制](references/global/messaging.md)、[通道](references/global/transport.md)
+- [跨机认领租约](references/global/leases.md)
 - [子 Agent 契约](references/roles/subagent-contract.md)
 
 代码门禁：
@@ -124,6 +128,9 @@ python <skill>/scripts/aw.py onboard
 python <skill>/scripts/aw.py init my-project --name "My Project" --remote <url>
 python <skill>/scripts/aw.py claim next
 python <skill>/scripts/aw.py claim adopt REQ-001 --branch feature/REQ-001
+python <skill>/scripts/aw.py lease request REQ-001
+python <skill>/scripts/aw.py lease grant REQ-001
+python <skill>/scripts/aw.py claim take REQ-001 --lease L-0001-xxxxxx
 python <skill>/scripts/aw.py path check .aw/tmp/x.txt
 python <skill>/scripts/aw.py msg report --subject "用户新任务" --body "..."
 ~~~
@@ -131,6 +138,8 @@ python <skill>/scripts/aw.py msg report --subject "用户新任务" --body "..."
 文档：
 
 - [布局与分支](references/global/layout.md)
+- [跨机认领租约](references/global/leases.md)
+- [分支与 CI/CD 门禁](references/lifecycle/ci-cd.md)（项目特有 job/环境/生成物写 `BA/plan/ci-policy.md`）
 - [路径基准](references/global/paths.md)
 - [MCP](references/global/mcp.md)
 - [唤醒插件](references/global/agent-plugins.md)
@@ -166,11 +175,12 @@ python <skill>/scripts/aw.py msg report --subject "用户新任务" --body "..."
 | 你在 | 先读 |
 |------|------|
 | 不确定模式 | 本页 + `aw.py onboard` / 配置检查 |
-| workspace BA / Planner | 角色文档 + `global/state-machine` + `global/concurrency` + `global/messaging` |
+| workspace BA / Planner | 角色文档 + `global/state-machine` + `global/concurrency` + `global/messaging` + `global/leases` |
 | workspace Dev / QA / Explore | 对应角色 + `global/exploration` + `global/task-sizing` + `global/dev-standards` |
 | 写方案/汇报/评审 | `global/delivery` |
 | single BA / Planner | `references/single/workflow.md` + 角色 + 共享预算 |
 | single Dev / QA | `references/single/workflow.md` + 角色 + 共享预算 |
+| 推送 / MR / CI 门禁 | `references/lifecycle/ci-cd.md` + 项目 `BA/plan/ci-policy.md` |
 | 发布/巡检 | `references/lifecycle/` |
 
 ## 6. 测试

@@ -40,6 +40,7 @@ stateDiagram-v2
 | `feature-meta/verification-report.md` | 同上 | **Dev**（自验） | QA 追加自己的 `qa-report.md` |
 | `dispatch/agent-registry.md` | `BA/dispatch/` | **BA**（每次提交时顺带更新） | 只能读 |
 | `dispatch/req-registry.md` | 同上 | **BA**（认领时写） | 只能读 |
+| `dispatch/lease-registry.json` | 同上 | **BA 申请/释放，Planner 签发**；只通过 `aw.py lease` 写 | 只能读 |
 | `plan/*.md` | `BA/plan/` | **Planner** | 只能读 |
 | `decisions/ADR-*.md` | `BA/decisions/` | **Planner**（相关 BA ack） | 只能读 |
 
@@ -65,8 +66,8 @@ git push origin demand      # 失败 → pull --rebase → 重试（≤3 次）
 |------|------|---------|
 | 可以开工（`已就绪 → 进行中`） | `demand.md` + `acceptance.md` 非空，风险用例已生成（见 `testing.md`） | 退回 `已评审` |
 | 可以送审（`进行中 → 待验证`） | Dev 自验通过，`feature-meta/verification-report.md` 存在 | 留在 `进行中` |
-| 可以开 PR（`待验证 → 已验证`） | QA Pre-merge 报告结论为通过，且本 REQ 无未关闭 P0/P1 bug | 置 `已退回` |
-| 可以合并 | `已验证` + CI 绿 | 阻塞 |
+| 可以开 MR/PR（`待验证 → 已验证`） | QA Pre-merge 报告结论为通过，且本 REQ 无未关闭 P0/P1 bug | 置 `已退回` |
+| 可以合并 | `已验证` + 分支未落后 `develop` + CI 绿（父流水线与全部 bridge 子流水线通过；见 [ci-cd.md](../lifecycle/ci-cd.md)） | 阻塞 |
 | 可以上线（`已验证 → 已完成`） | Post-merge e2e 通过 + worktree 已回收 + `buglist.md` 无未关闭 P0/P1 | 阻塞 |
 
 缺陷字段、级别和状态见 [bugs.md](bugs.md)。

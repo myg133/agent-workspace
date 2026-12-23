@@ -6,7 +6,7 @@
 
 | 触发 | 执行者 | 方式 |
 |------|--------|------|
-| PR 合并 + Post-merge 通过 | Dev（自清理）或 BA | 正常回收 |
+| PR 合并 + Post-merge 通过 | BA 本地回收；Planner 删远端分支 | 正常回收 |
 | 需求取消 | BA | 强制回收 |
 | 巡检发现已合并残留 | BA | 正常回收 |
 | 用户要求 | BA | 按状态选择 |
@@ -24,6 +24,7 @@ grep -q '已完成\|已取消' BA/demands/REQ-001-*/status.md      # 需求已�
 
 git worktree remove feature-REQ-001
 git branch -d feature/REQ-001
+# 远端分支删除归 Planner；无 active Planner 时按 ci-cd.md 例外处理
 git push origin --delete feature/REQ-001
 ```
 
@@ -34,6 +35,7 @@ git push origin --delete feature/REQ-001
 ```bash
 git worktree remove feature-REQ-001 --force
 git branch -D feature/REQ-001 2>/dev/null || true
+# 远端分支删除归 Planner；无 active Planner 时按 ci-cd.md 例外处理
 git push origin --delete feature/REQ-001 2>/dev/null || true
 git worktree prune
 ```
