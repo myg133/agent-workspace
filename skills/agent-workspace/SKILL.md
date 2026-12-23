@@ -3,7 +3,7 @@ name: agent-workspace
 description: 多 Agent（multi-agent）协作工作区（workspace/single），用于初始化/迁移、并行需求、分支污染排查、Git worktree/回收、claim/WIP=1、queue、handoff/resume、REQ/状态与缺陷、发布/回滚、MCP/bus/MQTT/wake；按 Planner/BA/Guide/Dev/QA/Deploy/Explore/Notifier 分工。single 适合不改代码布局、独立 docs 仓库 + 本地 .aw。普通单 Agent 编码、一次性脚本、纯 review 不用；已有 BA/Planner 身份或 claim/worktree 时仍用。
 metadata:
   short-description: 多 Agent 协作工作区（workspace/single）
-  version: 2.12.1
+  version: 2.13.0
 ---
 
 # Agent Workspace

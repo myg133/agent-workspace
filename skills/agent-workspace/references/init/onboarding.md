@@ -1,6 +1,6 @@
 # 首次接入
 
-先判断模式，不直接 init。`aw.py onboard --json`（MCP `onboard {}`）看 `initialized`、`mode=local|remote`（origin）、`team=solo|team`（Planner）、`identity`（AW_AGENT_ID）、`roster`（active/total/Planner）、`hook`（pre-push）、`questions`、`next`；只问缺失 questions。
+先判断模式，不直接 init。`aw.py onboard --json` 看 `initialized`、`mode=local|remote`（origin）、`team=solo|team`（Planner）、`identity`（AW_AGENT_ID）、`roster`（active/total/Planner）、`hook`（pre-push）、`questions`、`next`；只问缺失 questions。该命令仅 CLI，MCP 不再暴露。
 
 - 空/仅 README → `aw.py init <dir> --name ...`（main/develop）；已有分支 → 先读 [迁移](migrate-project.md)，`aw.py migrate --main master` 或真实分支，不改名。非空不强 init。旧 feature 逐树 `git mv .feature feature-meta && git commit -m "[Dev] 迁移元数据目录"`。
 - local 无 origin、bus 不跨机；remote 要 URL，立即 `--push` 外部可见须先确认。solo 不硬加 Planner，BA 注册即 active；team 第一 Planner bootstrap，BA pending 待激活。身份建议 `<机器>-<角色>-<序号>`；有身份才派单。

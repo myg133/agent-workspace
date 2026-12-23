@@ -231,7 +231,7 @@ class WorkspaceCase(unittest.TestCase):
             text=True, encoding="utf-8", errors="replace", bufsize=1,
         )
 
-    def test_mcp_handshake_and_whoami(self):
+    def test_mcp_handshake_and_surface(self):
         proc = self._mcp()
         try:
             init = mcp_exchange(proc, {"jsonrpc": "2.0", "id": 1, "method": "initialize",
@@ -239,39 +239,36 @@ class WorkspaceCase(unittest.TestCase):
             self.assertEqual(init["result"]["serverInfo"]["name"], "aw-mcp")
             tools = mcp_exchange(proc, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
             names = {t["name"] for t in tools["result"]["tools"]}
-            self.assertIn("claim_next", names)
-            self.assertIn("claim_adopt", names)
-            self.assertIn("lease_request", names)
-            self.assertIn("lease_grant", names)
-            self.assertIn("lease_list", names)
-            self.assertIn("msg_send", names)
-            self.assertIn("msg_report", names)
-            self.assertIn("msg_wait", names)
-            self.assertIn("msg_list", names)
-            self.assertIn("doctor", names)
-            self.assertIn("stats", names)
-            self.assertIn("schema", names)
-            call = mcp_exchange(proc, {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
-                                       "params": {"name": "agent_whoami", "arguments": {}}})
+            self.assertEqual(len(names), 30)
+            for name in ("claim_next", "claim_adopt", "lease_request", "lease_grant",
+                         "lease_list", "msg_send", "msg_report", "msg_wait", "msg_list",
+                         "doctor", "stats", "agent_roster"):
+                self.assertIn(name, names)
+            for name in ("agent_whoami", "agent_check", "agent_presence", "schema",
+                         "onboard", "queue_add", "msg_show", "msg_flush"):
+                self.assertNotIn(name, names)
+            call = self._mcp_tool(proc, "claim_list", {}, rid=3)
             payload = json.loads(call["result"]["content"][0]["text"])
             self.assertEqual(payload["exit_code"], 0)
-            self.assertIn("ba-1", payload["stdout"])
+            self.assertEqual(payload["agent"], "ba-1")
             self.assertFalse(call["result"]["isError"])
         finally:
             self._stop_mcp(proc)
 
-    def test_mcp_whoami_identity_only(self):
+    def test_mcp_call_marks_session_non_authoritative(self):
         proc = self._mcp(extra_env={
             "PI_SESSION_ID": "", "DSH_SESSION_ID": "", "CLAUDE_SESSION_ID": ""})
         try:
-            call = self._mcp_tool(proc, "agent_whoami", {})
+            call = self._mcp_tool(proc, "claim_list", {})
             payload = json.loads(call["result"]["content"][0]["text"])
-            data = json.loads(payload["stdout"])
-            self.assertEqual(data["agent_id"], "ba-1")
-            self.assertEqual(data["session_source"], "mcp")
-            self.assertFalse(data["session_authoritative"])
+            self.assertEqual(payload["exit_code"], 0, payload)
         finally:
             self._stop_mcp(proc)
+        data = json.loads((self.repo / ".aw" / "sessions" / "ba-1.json")
+                          .read_text(encoding="utf-8"))
+        self.assertEqual(data["agent_id"], "ba-1")
+        self.assertEqual(data["session_source"], "mcp")
+        self.assertFalse(data["session_authoritative"])
 
     def test_schema_lists_tools(self):
         out = run(["schema"], self.repo, agent=None)
@@ -282,9 +279,12 @@ class WorkspaceCase(unittest.TestCase):
         self.assertIn("claim_adopt", names)
         self.assertIn("lease_request", names)
         self.assertIn("lease_grant", names)
-        self.assertIn("schema", names)
+        self.assertNotIn("schema", names)
+        self.assertNotIn("agent_whoami", names)
         cli = {c["name"] for c in data["cli_only"]}
-        self.assertIn("watch", cli)
+        for name in ("watch", "schema", "agent whoami", "agent presence", "msg show",
+                     "queue add", "queue sync", "onboard"):
+            self.assertIn(name, cli)
 
     def test_onboard_local(self):
         out = run(["onboard", "--json"], self.repo, agent=None)
@@ -375,10 +375,10 @@ class WorkspaceCase(unittest.TestCase):
             self.repo / "BA", agent=None)
         proc = self._mcp(agent=None)
         try:
-            bad = self._mcp_tool(proc, "agent_whoami", {"agent_id": "ba-1"})
+            bad = self._mcp_tool(proc, "claim_list", {"agent_id": "ba-1"})
             self.assertTrue(bad["result"]["isError"])
             self.assertIn("BAD_TOKEN", bad["result"]["content"][0]["text"])
-            good = self._mcp_tool(proc, "agent_whoami",
+            good = self._mcp_tool(proc, "claim_list",
                                   {"agent_id": "ba-1", "token": "s3cret"}, rid=12)
             payload = json.loads(good["result"]["content"][0]["text"])
             self.assertEqual(payload["exit_code"], 0, payload)
@@ -399,10 +399,9 @@ class WorkspaceCase(unittest.TestCase):
     def test_mcp_per_call_agent_id(self):
         proc = self._mcp(agent=None)
         try:
-            call = self._mcp_tool(proc, "agent_whoami", {"agent_id": "pcA-ba-1"})
+            call = self._mcp_tool(proc, "claim_list", {"agent_id": "pcA-ba-1"})
             payload = json.loads(call["result"]["content"][0]["text"])
             self.assertEqual(payload["exit_code"], 0, payload)
-            self.assertIn("pcA-ba-1", payload["stdout"])
             self.assertEqual(payload["agent"], "pcA-ba-1")
         finally:
             self._stop_mcp(proc)
@@ -411,7 +410,7 @@ class WorkspaceCase(unittest.TestCase):
         proc = self._mcp(agent=None, extra_env={
             "PI_SESSION_ID": "", "DSH_SESSION_ID": "", "CLAUDE_SESSION_ID": ""})
         try:
-            call = self._mcp_tool(proc, "agent_whoami", {"agent_id": "ba-lazy"})
+            call = self._mcp_tool(proc, "claim_list", {"agent_id": "ba-lazy"})
             payload = json.loads(call["result"]["content"][0]["text"])
             self.assertEqual(payload["exit_code"], 0, payload)
         finally:
@@ -427,7 +426,7 @@ class WorkspaceCase(unittest.TestCase):
         proc = self._mcp(agent=None)
         try:
             call = mcp_exchange(proc, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                                       "params": {"name": "agent_whoami", "arguments": {}}})
+                                       "params": {"name": "claim_list", "arguments": {}}})
             self.assertTrue(call["result"]["isError"])
             self.assertIn("MISSING_AGENT_ID", call["result"]["content"][0]["text"])
         finally:
@@ -717,7 +716,7 @@ class WorkspaceCase(unittest.TestCase):
             "PI_SESSION_ID": "", "DSH_SESSION_ID": "", "CLAUDE_SESSION_ID": ""})
         try:
             for rid in range(30, 35):
-                call = self._mcp_tool(proc, "agent_whoami", {"agent_id": "tree"}, rid=rid)
+                call = self._mcp_tool(proc, "claim_list", {"agent_id": "tree"}, rid=rid)
                 self.assertFalse(call["result"]["isError"])
         finally:
             self._stop_mcp(proc)
@@ -799,10 +798,10 @@ class WorkspaceCase(unittest.TestCase):
         run(["--session", "mcp-sid", "agent", "whoami"], self.repo, agent="tree")
         proc = self._mcp(agent=None)
         try:
-            call = self._mcp_tool(proc, "agent_whoami", {"session": "mcp-sid"})
+            call = self._mcp_tool(proc, "claim_list", {"session": "mcp-sid"})
             payload = json.loads(call["result"]["content"][0]["text"])
             self.assertEqual(payload["exit_code"], 0, payload)
-            self.assertIn("tree", payload["stdout"])
+            self.assertEqual(payload["agent"], "tree")
         finally:
             self._stop_mcp(proc)
 

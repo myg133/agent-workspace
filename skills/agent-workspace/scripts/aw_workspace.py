@@ -4650,6 +4650,17 @@ CLI_ONLY = [
     {"name": "agent handoff", "summary": "换班：记录未读/claim，保留 claim", "audience": "agent"},
     {"name": "agent resume", "summary": "新会话恢复 handoff，不消费消息", "audience": "agent"},
     {"name": "agent token", "summary": "轮换 agent 令牌", "audience": "human"},
+    {"name": "agent whoami", "summary": "身份、session、PID；MCP 不再提供", "audience": "any"},
+    {"name": "agent check", "summary": "身份与绑定检查；MCP 不再提供", "audience": "any"},
+    {"name": "claim doctor", "summary": "检查/修复认领；MCP 不再提供", "audience": "any"},
+    {"name": "lease show", "summary": "查看单个 REQ 的租约历史；MCP 用 lease_list --all", "audience": "any"},
+    {"name": "msg show", "summary": "按 id 查看消息全文；MCP 用 msg_inbox --json", "audience": "agent"},
+    {"name": "msg flush", "summary": "补发离线 bus 队列；MCP 不再提供", "audience": "agent"},
+    {"name": "queue add", "summary": "手动入队 REQ；MCP 不再提供", "audience": "agent"},
+    {"name": "queue list", "summary": "查看队列；MCP 不再提供", "audience": "agent"},
+    {"name": "queue sync", "summary": "从 ready demand 同步队列；MCP 不再提供", "audience": "agent"},
+    {"name": "onboard", "summary": "初始化体检；MCP 不再提供", "audience": "human"},
+    {"name": "hook status", "summary": "查看 pre-push 校验；MCP 不再提供", "audience": "human"},
     {"name": "schema", "summary": "输出本清单（机器可读）", "audience": "any"},
 ]
 
@@ -4669,7 +4680,7 @@ def cmd_schema(args) -> int:
         "mcp_tools": tools,
         "cli_only": CLI_ONLY,
         "rules": [
-            "agent 运行时用 MCP 工具；不要 shell 调 aw.py",
+            "状态变更与协作优先用 MCP；身份/session/PID、诊断、维护类命令见 cli_only",
             "init / migrate / upgrade / hook / watch / bootstrap / token 由人或 supervisor 执行",
             "不要读 aw.py 源码来实现功能；先看本清单或 --help",
             "消息监听用 aw.py watch（bus + 本地 inbox + 可选 MQTT），不要自己写轮询",

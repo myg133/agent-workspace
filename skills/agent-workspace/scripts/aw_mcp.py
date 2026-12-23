@@ -14,7 +14,7 @@ from pathlib import Path
 import aw_core
 
 AW = Path(__file__).resolve().with_name("aw.py")
-VERSION, PROTOCOL = "1.7.0", "2024-11-05"
+VERSION, PROTOCOL = "1.8.0", "2024-11-05"
 
 def _arg_value(flag):
     for i, arg in enumerate(sys.argv[1:], 1):
@@ -93,7 +93,6 @@ def _tool(name, desc, fields="", *, tail=None, options=None, **overrides):
     args = (tail.split() if tail is not None else [":" + key for key in required])
     COMMANDS[name] = command.split() + args, flags if options is None else options.split()
 
-_tool("agent_whoami", "Show identity; CLI owns sessions", tail="--json")
 _tool("agent_roster", "List roster and sessions", tail="--json")
 _tool("agent_register", "Register in BA/plan/agents.json", "!name role host")
 _tool("agent_activate", "Activate agent", "!name")
@@ -107,14 +106,12 @@ _tool("lease_grant", "Grant earliest pending lease", "!req +to #ttl +branch +not
 _tool("lease_renew", "Owner/Planner renew lease", "!req #ttl")
 _tool("lease_release", "Owner/Planner release lease", "!req ?force +note")
 _tool("lease_list", "List leases; all includes history", "?json ?all ?no_fetch")
-_tool("lease_show", "Show REQ lease history", "!req ?json ?no_fetch")
 _tool("claim_next", "Claim queue head; check WIP and inbox", "?ignore_unread ?ignore_pending +lease", ignore_unread=dict(BOOL, description="Ignore unread"),
      ignore_pending=dict(BOOL, description="Ignore pending replies"))
 _tool("claim_take", "Claim REQ (WIP=1)", "!req ?ignore_pending +lease")
 _tool("claim_adopt", "Claim branch and create worktree", "!req +branch +lease")
 _tool("claim_release", "Release claim; optionally remove worktree", "!req ?remove_worktree ?force")
 _tool("claim_list", "List claims")
-_tool("claim_doctor", "Inspect or repair claims", "?repair")
 _tool("msg_send", "Send via inbox, bus, optional MQTT",
      "!to !body type cc subject ref contract version deadline thread priority expect reply_by ?force",
       tail="--to :to --body :body", options="type +cc +subject +ref +contract +version +deadline +thread +priority +reply_by expect ?force",
@@ -125,28 +122,16 @@ _tool("msg_inbox", "Read unread messages", "?all #limit ?full ?no_advance ?json"
 _tool("msg_wait", "Wait up to 120s without consuming",
      "#timeout #interval thread contract type sender ?consume ?json",
       tail="--timeout :timeout --json", options="+interval +thread +contract +type +sender ?consume")
-_tool("msg_show", "Show message by ID", "!id", tail=":id --json")
 _tool("msg_ack", "Ack contract change", "!id ?reject note", tail=":id")
 _tool("msg_list", "List bus and inbox messages", "?all #limit ?json", options="?all +limit --json")
 _tool("msg_pending", "List outstanding ack/reply", "#overdue", tail="--json",
      overdue=dict(INT, description="Older than N hours"))
 _tool("msg_reply", "Reply; preserve recipient and thread", "!id !body type", tail=":id --body :body")
-_tool("msg_flush", "Flush offline bus queue")
-_tool("agent_presence", "Show session/MQTT presence", "?json", tail="--json", options="")
-_tool("transport_status", "Show bus/MQTT transport", "?json", tail="--json", options="")
 _tool("contract_check", "Check pins, consumers and pending acks", "?strict ?no_fetch ?json")
 _tool("verify", "Verify workspace", "?strict ?json")
 _tool("doctor", "Inspect workspace")
 _tool("stats", "WIP, queue age, median ack", tail="--json")
-_tool("agent_check", "Check identity and binding")
-_tool("hook_install", "Install bus pre-push check", "?force")
-_tool("hook_status", "Show pre-push status")
-_tool("schema", "List MCP and CLI tools")
-_tool("onboard", "Check initial setup", tail="--json")
 _tool("audit", "Audit topology, worktrees and sessions", "#stale_minutes")
-_tool("queue_add", "Enqueue REQ", "!req title")
-_tool("queue_list", "List queue")
-_tool("queue_sync", "Enqueue ready BA/demands")
 
 def build_argv(name: str, args: dict) -> list[str]:
     if not isinstance(name, str) or name not in COMMANDS:

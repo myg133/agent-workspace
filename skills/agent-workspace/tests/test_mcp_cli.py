@@ -2,7 +2,7 @@
 """MCP ↔ CLI 对齐测试：每个 MCP tool 拼出的 argv 必须落在真实 CLI 命令面上。
 
 不在执行层面对齐——MCP 的 agent_id / token / session / repo 由 `run_aw` 注入，
-`agent_whoami` 在 MCP 侧本来就可能拿不到身份。这里只校验：
+身份/session 由 CLI `agent whoami` 负责；MCP 只暴露状态变更与协作工具。这里只校验：
 
 - `aw_mcp.build_argv()` 对每个 tool 都有映射；
 - argv 的命令路径（agent / msg / claim / …）在 CLI 里存在；

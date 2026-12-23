@@ -15,5 +15,5 @@
 
 ## 远端与租约
 - 独占代码远端 push/MR/merge/删除及取消自己过期流水线；Deploy 自推 `Deploy/`，BA 推 demand。BA/Dev/QA 仅交本地代码与证据。按 [ci-cd.md](../lifecycle/ci-cd.md) 查未落后 develop、父 + 全部 bridge + 项目门禁过。禁直推 `develop`/`release`/`test`/`main`、force push 共享分支；合并后验 develop CI/开发环境，通知 BA 更新台账、QA 复验、回收；solo BA 代行须记录用户授权。
-- BA `lease request`，Planner 签 `lease grant`；每 REQ/BA 同时一 active，先 `lease list`（grant 也查），冲突 `lease show REQ`，不手改 `dispatch/lease-registry.json`。无响应久则 `lease release REQ --force` 后按新请求签；owner `lease renew`，巡检看过期。租约不是远端写权限。
-- MCP：`lease_list {}`、`lease_show {"req":"REQ-003"}`、`lease_grant {"req":"REQ-003"}`、`lease_release {"req":"REQ-003","force":true}`、`contract_check {}`、`msg_inbox {}`、`msg_send {"to":"role:ba","type":"decision","body":"..."}`、`doctor {}`、`stats {}`。
+- BA `lease request`，Planner 签 `lease grant`；每 REQ/BA 同时一 active，先 `lease list`（grant 也查），冲突 `aw.py lease show REQ-003`，不手改 `dispatch/lease-registry.json`。无响应久则 `lease release REQ --force` 后按新请求签；owner `lease renew`，巡检看过期。租约不是远端写权限。
+- MCP：`lease_list {}`（`{"all":true}` 含历史）、`lease_grant {"req":"REQ-003"}`、`lease_release {"req":"REQ-003","force":true}`、`contract_check {}`、`msg_inbox {}`、`msg_send {"to":"role:ba","type":"decision","body":"..."}`、`doctor {}`、`stats {}`。单个 REQ 租约历史用 CLI `aw.py lease show REQ-003`。

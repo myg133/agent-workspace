@@ -22,7 +22,7 @@ aw.py mcp print
 ## 身份与令牌
 
 - 调用显式 `agent_id` 转 `--agent`（优先），其次每次读环境 `AW_AGENT_ID`；都无且反查未命中报 `MISSING_AGENT_ID`。无显式/环境身份才用 by-session（冲突留声明并 warn）；共用 MCP 进程时每调用必须附 agent_id，不在共享配置写死 AW_AGENT_ID。首次带 agent_id 绑定通知身份，后续异名只影响该调用、不改通知绑定（stderr `已绑定 X，忽略 Y`），不是把工具身份缓存死。
-- session 优先 `--session` > `AW_SESSION_ID` > `PI_SESSION_ID` > `DSH_SESSION_ID` > `CLAUDE_SESSION_ID` > `proc-<pid>`；实际来源进 `.aw/sessions/<agent>.json` 的 session_source（generated/mcp 等）。启动设 `AW_AGENT_PID` 为 MCP pid；调用带 `AW_FROM_MCP=1` 不写权威 map。字段、v3/ map_version=2、反查与节流见 [并发](concurrency.md)。`agent_whoami` 的 mcp/非权威记录只是进程/配置身份，proc-* 不作 claim 会话依据；真实会话 shell `aw.py agent whoami --json` 或 MCP 传 `session`。DSH 同 profile 多会话显式 agent_id 或独立 profile。
+- session 优先 `--session` > `AW_SESSION_ID` > `PI_SESSION_ID` > `DSH_SESSION_ID` > `CLAUDE_SESSION_ID` > `proc-<pid>`；实际来源进 `.aw/sessions/<agent>.json` 的 session_source（generated/mcp 等）。启动设 `AW_AGENT_PID` 为 MCP pid；调用带 `AW_FROM_MCP=1` 不写权威 map。字段、v3/ map_version=2、反查与节流见 [并发](concurrency.md)。MCP 调用产生的 `session_source=mcp` 记录只是进程/配置身份，`proc-*` 不作 claim 会话依据；真实 session 与 PID 用 shell `aw.py agent whoami --json` / `aw.py agent presence --json`，或调用 MCP 时显式传 `session`。DSH 同 profile 多会话显式 agent_id 或独立 profile。
 - 按 agent 启用：`aw.py agent register pcA-ba-1 --role ba --issue-token`（REGISTERED + TOKEN 只显示一次），或 `--token <t>`；无参兼容不验。roster 只存 SHA-256，值私交本人，不提交；调用传 `token` 或 env `AW_AGENT_TOKEN`，CLI 全局 `--agent-token <t>`；缺/错 `BAD_TOKEN` 不执行。`aw.py agent token pcA-ba-1` 轮换即时失效。无 token 只能校验自报名是否 active；注册信任 BA/plan/agents.json 写权限。
 
 ## 主动通知
@@ -35,22 +35,19 @@ aw.py mcp print
 
 ## CLI → MCP
 
-参数用工具 schema，空格/连字符换下划线；REQ 用 `req`，ID 用 `id`。
+参数用工具 schema，空格/连字符换下划线；REQ 用 `req`，ID 用 `id`。MCP 只保留状态变更与协作闭环，共 30 个工具；身份、诊断、维护类走 CLI。
 
 | CLI（aw.py） | 工具与参数提示 |
 |---|---|
-| verify / audit / doctor / stats / onboard | `verify` / `audit` / `doctor` / `stats`（固定 JSON）/ `onboard` |
+| verify / audit / doctor / stats | `verify` / `audit` / `doctor` / `stats`（固定 JSON） |
 | contract check / next-req | `contract_check` / `next_req` |
-| lease request/grant/renew/release/list/show | `lease_request` / `lease_grant` / `lease_renew` / `lease_release` / `lease_list` / `lease_show`；request=ttl/branch/note，grant=to/ttl/branch/note（Planner），renew=ttl，release=force/note，list=json/all/no_fetch，show=json/no_fetch；[租约](leases.md) |
+| lease request/grant/renew/release/list | `lease_request` / `lease_grant` / `lease_renew` / `lease_release` / `lease_list`；request=ttl/branch/note，grant=to/ttl/branch/note（Planner），renew=ttl，release=force/note，list=json/all/no_fetch；[租约](leases.md) |
 | `aw.py claim next` / `aw.py claim take REQ` / `aw.py claim adopt REQ` | `claim_next`（--ignore-unread→ignore_unread）、`claim_take`（req）、`claim_adopt`（branch）；next/take 的 --ignore-pending→ignore_pending，团队需 `lease` |
-| claim release / `aw.py claim list` / claim doctor | `claim_release`（remove_worktree/force）、`claim_list`、`claim_doctor`（repair） |
-| msg send/report/inbox/list/show/ack/flush/wait/pending/reply | `msg_send`（同字段）、`msg_report`（Planner 否则 all）、`msg_inbox`（all/limit/full）、`msg_list`（含已读审计）、`msg_show`、`msg_ack`（reject/note）、`msg_flush`、`msg_wait`、`msg_pending`（overdue）、`msg_reply`（id/body/type） |
-| queue add / `aw.py queue list` / queue sync | `queue_add` / `queue_list` / `queue_sync` |
-| agent whoami / `aw.py agent check` / agent roster / agent presence | `agent_whoami` / `agent_check` / `agent_roster` / `agent_presence`（本地+MQTT） |
-| agent register / `aw.py agent activate` / agent deactivate / agent publish / agent exit | `agent_register` / `agent_activate` / `agent_deactivate` / `agent_publish`（commit+push demand）/ `agent_exit` |
-| hook install/status；transport status | `hook_install` / `hook_status`（pre-push） / `transport_status`（只读） |
+| claim release / `aw.py claim list` | `claim_release`（remove_worktree/force）、`claim_list` |
+| msg send/report/inbox/list/ack/wait/pending/reply | `msg_send`（同字段）、`msg_report`（Planner 否则 all）、`msg_inbox`（all/limit/full）、`msg_list`（含已读审计）、`msg_ack`（reject/note）、`msg_wait`、`msg_pending`（overdue）、`msg_reply`（id/body/type） |
+| agent roster / agent register / activate / deactivate / publish / exit | `agent_roster` / `agent_register` / `agent_activate` / `agent_deactivate` / `agent_publish`（commit+push demand）/ `agent_exit` |
 
-CLI-only：`msg watch --once --interval --watch-timeout --json`（MCP 用 msg_wait）、`transport set`、`agent handoff/resume`（写真实 map）、`agent bind/unbind`（MCP 用 agent_id）、`agent bootstrap`/`agent token`（人类信任边界）、`init/migrate/upgrade`（运维）、`mcp install`。
+CLI-only：`agent whoami` / `agent check` / `agent presence`（真实 session、PID 与状态）、`lease show`、`claim doctor`、`msg show` / `msg flush`、`queue add|list|sync`、`onboard`、`hook install|status`、`transport status`、`schema`；另有 `msg watch`（MCP 用 msg_wait）、`transport set`、`agent handoff/resume`（写真实 map）、`agent bind/unbind`（MCP 用 agent_id）、`agent bootstrap`/`agent token`（人类信任边界）、`init/migrate/upgrade`（运维）、`mcp install`。MCP 客户端要按 id 看消息时用 `msg_inbox {"all":true,"json":true}`（含正文）；要租约历史用 `lease_list {"all":true}`。
 
 返回 JSON 文本 `{ok,exit_code,stdout,stderr,agent}`。0 成功、3 业务拒绝、4 未读门禁，均 `isError=false`；`ALREADY_HOLDING`/`UNREAD_MESSAGES` 在 stdout 首行。Planner/BA 注册后 publish，别机 pull --rebase；发送前先 pull；roster JSON `id/role/status/host/session_alive`，离岗 deactivate、收工 exit。
 
@@ -72,7 +69,7 @@ CLI `./scripts/aw verify` 或 PATH 后 `aw verify`（Windows aw.cmd 等价）；
 ## omp / mcode / DSH
 
 - omp：`.omp/mcp.json` 或 `~/.omp/agent/mcp.json`，`mcpServers` 原名。通用配置加 `type:stdio`、`enabled:true`、`timeout:180000`（若秒制 180）、`env:{"AW_SESSION_ID":"${PI_SESSION_ID:-}"}`；支持 cwd，不需包装。schema：`https://raw.githubusercontent.com/can1357/oh-my-pi/main/packages/coding-agent/src/config/mcp-schema.json`。
-- mcode：根 `.mcp.json` 或 `~/.minimax/mcp.json`，`mcpServers` 原名，`type:stdio`、`enabled:true`；cwd 只 `./` 或 `${PLUGIN_ROOT}`；env 显式构造，whoami 验证。缺身份每调用 agent_id，仍失败走 CLI；共享配置不写死 AW_AGENT_ID。
+- mcode：根 `.mcp.json` 或 `~/.minimax/mcp.json`，`mcpServers` 原名，`type:stdio`、`enabled:true`；cwd 只 `./` 或 `${PLUGIN_ROOT}`；env 显式构造，用 `agent_roster` 验证；身份/session 用 CLI `agent whoami --json`。缺身份每调用 agent_id，仍失败走 CLI；共享配置不写死 AW_AGENT_ID。
 - DSH：追加 `~/.dsh/profiles/<profile>/cordis.patch.yml`，清洗 env，显式转发；新增必须 `insert:`（否则 `patch: entry "mcp-aw" not found`）。工具 `mcp__<server>__<tool>`，如 mcp__aw__claim_next / mcp__aw__msg_wait；默认 60s 不够。
 ~~~yaml
 - insert:
@@ -90,4 +87,4 @@ CLI `./scripts/aw verify` 或 PATH 后 `aw verify`（Windows aw.cmd 等价）；
         toolCallTimeoutMs: 180000
         failOnStartupError: false
 ~~~
-验证 agent_whoami（DSH mcp__aw__agent_whoami）stdout 有 agent_id、exit_code=0，再 agent_roster、msg_wait timeout=10。缺身份查 env、not a git repository 查 cwd、60s 断查客户端超时、无工具查服务/配置是否加载。
+验证 agent_roster（DSH mcp__aw__agent_roster）退出码 0，再 msg_wait timeout=10；身份/session 用 CLI `aw.py agent whoami --json`。缺身份查 env、not a git repository 查 cwd、60s 断查客户端超时、无工具查服务/配置是否加载。

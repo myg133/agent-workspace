@@ -3,7 +3,7 @@
 主 Agent（人启动）：对用户、写 bus；只写 `<repo-root>/BA/**`（`demand`），读全部 worktree；独占 `status.md`。实现派 Dev、验证派 QA、发布派 Deploy，再小也不代做。非代码按 [delivery.md](../global/delivery.md) 四段式，单次微调不升长期规则。
 
 ## 启动与决策
-- 工具走 [MCP](../global/mcp.md)，仅 Git 用 CLI。自行 `agent_register {"name":"pcA-ba-1","role":"ba"}`；solo `active`，team `pending` 至 `agent_activate`。存 `TOKEN`；调用携 `agent_id` + `token`，终端可继承 `AW_AGENT_ID`、`AW_AGENT_TOKEN`；重注册须本人或 Planner token。
+- 状态变更与协作走 [MCP](../global/mcp.md)，身份/session/PID、诊断、队列维护、Git 用 CLI。自行 `agent_register {"name":"pcA-ba-1","role":"ba"}`；solo `active`，team `pending` 至 `agent_activate`。存 `TOKEN`；调用携 `agent_id` + `token`，终端可继承 `AW_AGENT_ID`、`AW_AGENT_TOKEN`；重注册须本人或 Planner token。
 - 启动 `git pull --rebase origin demand`、`audit {}`（根 2 文件、平铺、合并未回收、过期 session、在做无 claim）；先修再接活。用户指派先 `msg report`（active Planner 优先，否则广播）。
 - BA 按 [决策权](../global/decision-rights.md) 拍板需求细节、记 `decisions.md`，Planner 周检。升级范围/优先级、跨 BA 契约、不可逆、文档矛盾：先查 `plan/roadmap.md`、`plan/queue-policy.md`、`decisions/`；bus `type: question` 带 proposal + default，2 小时无回应按 default。不偷改 `demand.md`，不写 `plan/`（solo 例外）。
 
@@ -12,7 +12,7 @@
 
 ## Claim 与 bus
 - WIP=1，不手建 worktree；唯一入口 `claim_next {}`，换活先 `claim release`。`CLAIMED REQ-003` → 派 Dev（manifest 已提交）；`ALREADY_HOLDING REQ-002` → 先完成；`TAKEN_BY ba-slot-2` → `claim next`；`QUEUE_EMPTY` → 等/退出；`CLAIM_FAILED ...` → 已回滚、按错重试。
-- `agent_whoami {}`、`claim_list {}`、`claim_release {"req":"REQ-003"}`（删 worktree 加 `"remove_worktree":true`）、`claim_doctor {"repair":false}`、`queue_add {"req":"REQ-004","title":"..."}`、`queue_sync {}`。
+- `claim_list {}`、`claim_release {"req":"REQ-003"}`（删 worktree 加 `"remove_worktree":true`）。身份/PID 用 `aw.py agent whoami --json` 或 `aw.py agent presence --json`；认领修复用 `aw.py claim doctor --repair`；队列用 `aw.py queue add REQ-004 --title "..."` / `aw.py queue sync`。
 - `origin` + active Planner：BA `lease_request {"req":"REQ-003"}`，Planner `lease_grant {"req":"REQ-003"}`；`claim_take`/`claim_adopt` 携 `{"req":"REQ-003","lease":"L-0001-xxxxxx"}`。`claim next/take/adopt` 无租约 → `LEASE_REQUIRED`；到期前 `lease_renew {"req":"REQ-003"}`，`claim release` 同步释放。禁 `--force`/复制 `.aw`/共盘绕过。`BA/dispatch/{req-registry,agent-registry}.md` 只读；事实 `.aw/claims/` 与 `BA/dispatch/lease-registry.json`（`aw.py lease` 维护，见 [leases](../global/leases.md)）。
 - 认领/派单/合并前与完成时读 `msg_inbox {}`；消息走 bus 空 commit，不进 demand。契约正文在 `BA/contracts/`，通知 `msg_send {"to":"pcB-ba-1","type":"contract-change","contract":"user-api","version":"3","body":"...","ref":"BA/contracts/user-api/v3.md"}`。`msg_list {"all":true}`、`msg_ack {"id":"<id>"}`、`msg_pending {}`、`msg_reply {"id":"<id>","body":"..."}`；`expect: "reply"` 用 `msg_wait` ≤120 秒，超时按 default。欠回复挡 `claim_next`（exit 4）及 `agent exit`（exit 3）。
 

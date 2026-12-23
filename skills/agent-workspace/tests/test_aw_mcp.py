@@ -19,6 +19,7 @@ import unittest
 from pathlib import Path
 
 MCP = Path(__file__).resolve().parent.parent / "scripts" / "aw_mcp.py"
+AW = MCP.with_name("aw.py")
 
 
 def send(proc, obj):
@@ -55,6 +56,9 @@ def read_line(proc, timeout):
 
 def spawn(wake_dir, agent=None):
     env = {k: v for k, v in os.environ.items() if not k.startswith("AW_")}
+    repo = Path(wake_dir) / "repo"
+    subprocess.run([sys.executable, str(AW), "init", str(repo), "--name", "T"],
+                   cwd=str(wake_dir), env=env, check=True, capture_output=True)
     env["AW_WAKE_DIR"] = str(wake_dir)
     if agent:
         env["AW_AGENT_ID"] = agent
@@ -62,7 +66,7 @@ def spawn(wake_dir, agent=None):
         [sys.executable, str(MCP)],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, encoding="utf-8", errors="replace", bufsize=1,
-        cwd=str(wake_dir), env=env,
+        cwd=str(repo), env=env,
     )
     send(proc, {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
         "protocolVersion": "2024-11-05", "capabilities": {},
@@ -89,9 +93,9 @@ def write_wake(wake_dir, agent, msg_id):
          "at": "2026-11-10T00:00:00Z"}]}), encoding="utf-8")
 
 
-def call_schema(proc, agent):
+def call_roster(proc, agent):
     send(proc, {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
-                "params": {"name": "schema", "arguments": {"agent_id": agent}}})
+                "params": {"name": "agent_roster", "arguments": {"agent_id": agent}}})
     return json.loads(read_line(proc, 30))
 
 
@@ -114,7 +118,7 @@ class McpNotifyTest(unittest.TestCase):
             proc = spawn(dirname)  # 无 env 身份
             try:
                 time.sleep(1)
-                result = call_schema(proc, "ba-lazy")
+                result = call_roster(proc, "ba-lazy")
                 self.assertFalse(result["result"].get("isError"), result)
                 self.assertEqual(json.loads(result["result"]["content"][0]["text"])["agent"],
                                  "ba-lazy")
@@ -145,8 +149,8 @@ class McpNotifyTest(unittest.TestCase):
             proc = spawn(dirname)
             try:
                 time.sleep(1)
-                call_schema(proc, "ba-first")
-                result = call_schema(proc, "ba-second")
+                call_roster(proc, "ba-first")
+                result = call_roster(proc, "ba-second")
                 self.assertEqual(json.loads(result["result"]["content"][0]["text"])["agent"],
                                  "ba-second")
                 write_wake(dirname, "ba-second", "m-second")

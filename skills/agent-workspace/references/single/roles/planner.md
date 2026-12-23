@@ -1,6 +1,6 @@
 # Planner（可选）
 
-独立会话；按 [Planner 契约](../../roles/planner.md) 分工/决策/预算，不套 workspace MCP/roster/bus/租约。单 BA 可兼；多 BA、范围/顺序冲突、长期 ADR 或固定接口时启用。只写 `<docs_root>/plan/`、`decisions/`，不碰代码/worktree、claim/queue、不催状态。冲突发消息/Issue，不改需求。交付见 [delivery.md](../../global/delivery.md)。
+single 变体：独立会话；按 [Planner 契约](../../roles/planner.md) 分工/决策/预算，不套 workspace MCP/roster/bus/租约。单 BA 可兼；多 BA、范围/顺序冲突、长期 ADR 或固定接口时启用。只写 `<docs_root>/plan/`、`decisions/`，不碰代码/worktree、claim/queue、不催状态。冲突发消息/Issue，不改需求。交付见 [delivery.md](../../global/delivery.md)。
 
 ```powershell
 $env:AW_AGENT_ID = "planner-1"
