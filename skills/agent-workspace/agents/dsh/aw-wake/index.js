@@ -159,6 +159,15 @@ export function apply(ctx, config) {
     return new Set(Array.isArray(raw?.ids) ? raw.ids.map(String) : [])
   }
 
+  function roleOf(root, agent) {
+    const roster = readJson(path.join(root, 'BA', 'plan', 'agents.json'))
+    const entry = (Array.isArray(roster?.agents) ? roster.agents : []).find(a => a && a.id === agent)
+    const fromRoster = String(entry?.role ?? '').trim().toLowerCase()
+    if (fromRoster) return fromRoster
+    const session = readJson(path.join(sessionsDirOf(root), agent + '.json'))
+    return String(session?.role ?? '').trim().toLowerCase()
+  }
+
   function realId(value) {
     const id = String(value ?? '').trim()
     if (!id || id.startsWith('proc-')) return ''
@@ -434,9 +443,13 @@ export function apply(ctx, config) {
       // 一个 MCP 进程服务多个仓库时，调用方必须带 repo；把仓库和身份写进唤醒消息，
       // 免得会话被叫醒后还要自己猜（MCP 进程本身没有会话上下文）。
       const where = group.root ? ' @ ' + group.root : ''
-      const hint = group.root
-        ? '\n\n请用 msg_inbox 拉取（repo=' + group.root + ', agent_id=' + group.agent + '）；纯 fyi 可只确认、不展开。'
-        : '\n\n请用 msg_inbox 拉取；纯 fyi 可只确认、不展开。'
+      const hint =
+        roleOf(group.root, group.agent) === 'planner'
+          ? '\n\n你是 Planner：先看索引（msg inbox / msg pending），别在主会话里翻代码或 CI 日志；' +
+            '较重的调查写成任务卡交给子 Agent（spawn 时带 AW_MSG_READ=1），主会话只留结论、派发和拍板。'
+          : group.root
+            ? '\n\n请用 msg_inbox 拉取（repo=' + group.root + ', agent_id=' + group.agent + '）；纯 fyi 可只确认、不展开。'
+            : '\n\n请用 msg_inbox 拉取；纯 fyi 可只确认、不展开。'
       const text =
         '[bus] 收到 ' + group.messages.length + ' 条消息（' + group.agent + where + '）：\n' +
         lines +

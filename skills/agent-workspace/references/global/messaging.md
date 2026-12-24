@@ -4,7 +4,7 @@
 
 ## 权限与报备
 
-仅 BA/Planner 可 send/ack/flush，角色按 `AW_ROLE` → roster role → 默认 ba；Dev/QA/Deploy/Explore 无写权，由父 BA 对外；Notifier 只读 `msg inbox --json --no-advance` 给 BA 摘要，不回复/ack。子 Agent 默认无消息权：spawn 设 `AW_SUBAGENT=1`、`AW_NO_MSG=1`、`AW_ROLE=dev`（或 qa/explore）、`AW_SESSION_ID=<子会话 id>`，CLI msg/watch/claim/agent 拒 `SUBAGENT_NO_*`。OMP task 共进程时识别 `PI_SESSION_FILE` 位于 `*.jsonl/` 子目录（`<sessions>/<project>/<ts>_<主会话>.jsonl/<Name>.jsonl`），不写 session/map。daemon 的 MCP 看不到调用会话，仍靠协议禁子 Agent 用 msg；`AW_FROM_MCP=1` 禁写 map。aw-wake 仅接 `data.agent == AW_AGENT_ID`，按 role/map 过滤；只允许 map 中的 authoritative `session_id` 对应当前 AW_SESSION_ID/PI_SESSION_ID steer。
+仅 BA/Planner 可 send/ack/flush，角色按 `AW_ROLE` → roster role → 默认 ba；Dev/QA/Deploy/Explore 无写权，由父 BA 对外；Notifier 只读 `msg inbox --json --no-advance` 给 BA 摘要，不回复/ack。子 Agent 默认无消息权：spawn 设 `AW_SUBAGENT=1`、`AW_NO_MSG=1`、`AW_ROLE=dev`（或 qa/explore）、`AW_SESSION_ID=<子会话 id>`，CLI msg/watch/claim/agent 拒 `SUBAGENT_NO_*`；任务卡给消息 id 且 spawn 带 `AW_MSG_READ=1` 时可只读 `msg inbox/list/show/pending`（强制不推进已读，写操作仍拒）。OMP task 共进程时识别 `PI_SESSION_FILE` 位于 `*.jsonl/` 子目录（`<sessions>/<project>/<ts>_<主会话>.jsonl/<Name>.jsonl`），不写 session/map。daemon 的 MCP 看不到调用会话，仍靠协议禁子 Agent 用 msg；`AW_FROM_MCP=1` 禁写 map。aw-wake 仅接 `data.agent == AW_AGENT_ID`，按 role/map 过滤；只允许 map 中的 authoritative `session_id` 对应当前 AW_SESSION_ID/PI_SESSION_ID steer。
 
 BA 接用户直接任务必须先 `aw.py msg report --subject "用户新任务：REQ-001" --body "来源：用户直接指派；目标：...；优先级：...；预期：..."`，有 active Planner 只发 Planner，否则全 active；默认 fyi/none。是纪律非工具门禁，不代替 [租约](leases.md)，实现仍派 Dev。
 
@@ -35,7 +35,7 @@ expect: ack
 
 ## expect 与门禁
 
-默认：`fyi/decision/contract-ack → none`；`question/blocker/handoff → reply`（返回信息/方案/裁决）；`contract-change → ack`（只确认收到）。`--expect none|ack|reply` 可覆盖，降级正文说明（尤其 handoff→ack；三类 reply 降级 stderr warn 不挡）；`--reply-by` 设期望时间。必须答的进入 `msg pending`，用 reply/ack 结清。pending 分 reply/ack 栏，标显式覆盖；`--overdue` 不带值用 reply 2h/ack 24h，带值统一。Planner 每日 pending，欠回复优先新任务；发送方不干等，msg_wait ≤120s，超时按 default。
+默认：`fyi/decision/contract-ack → none`；`question/blocker/handoff → reply`（返回信息/方案/裁决）；`contract-change → ack`（只确认收到）。`--expect none|ack|reply` 可覆盖，降级正文说明（尤其 handoff→ack；三类 reply 降级 stderr warn 不挡）；`--reply-by` 设期望时间。必须答的进入 `msg pending`，用 reply/ack 结清。pending 分 reply/ack 栏，标显式覆盖；`--overdue` 不带值用 reply 2h/ack 24h，带值统一。Planner 每日 pending，欠回复优先新任务；发送方不干等，msg_wait ≤120s，超时按 default。Planner 的 `msg inbox` 尾部对 `reply/ack` 或 `question/blocker/handoff/contract-change` 消息附派发卡片：较重的调查交 Explore 子 Agent（spawn 带 `AW_MSG_READ=1` 只读消息），不在主会话翻代码/CI；1–2 条便宜命令能看完的可自己跑，长期跟 CI 外派 BA 或交给 watcher 只报状态变化。
 
 欠回复挡 claim next/take（exit 4，列前 5）、`agent exit`（exit 3，`--force` 可），不挡发消息。仅确认不需回复或已线下对齐才 `--ignore-pending` / `claim_next {"ignore_pending":true}`；未读门禁 `claim next` 返回 `UNREAD_MESSAGES`/4（`--ignore-unread`）。
 

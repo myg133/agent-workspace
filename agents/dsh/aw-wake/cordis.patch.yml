@@ -2,6 +2,7 @@
     - id: aw-wake
       name: '@local/aw-wake'
       config:
+        # 单机版 repoRoot 指向本地根（含 .aw/），不是 app 代码仓库。
         # 不写 repoRoot：插件从每个会话的 cwd 向上找 .aw/ 自动发现仓库，
         # 一台 DSH 可以同时服务多个 workspace（含 <repo>/code 这类子目录会话）。
         # 要限定范围时用 repoRoots: ['D:\proj\a', 'D:\proj\b']。

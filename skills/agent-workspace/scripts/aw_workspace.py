@@ -2521,6 +2521,7 @@ EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 MSG_TYPES = ("fyi", "question", "blocker", "handoff", "contract-change", "contract-ack", "decision")
 _BUS_WARNED = False
 EXPECTS = ("none", "ack", "reply")
+MSG_READ_ACTIONS = ("inbox", "list", "show", "pending")
 EXPECT_DEFAULT = {
     "fyi": "none",
     "decision": "none",
@@ -3446,6 +3447,29 @@ def _msg_line(meta: dict, ident: dict, full: bool = False) -> str:
             meta.get("id"), meta.get("ref", "-"), meta.get("body", "").replace("\n", "\n    "))
     return line
 
+TRIAGE_TYPES = ("question", "blocker", "handoff", "contract-change")
+
+def _planner_triage_card(root: Path, ident: dict, messages: list[dict]) -> str:
+    """Planner 的 inbox 尾部：先派子 Agent 调查，别在主会话自己翻代码/CI 日志。"""
+    if not messages:
+        return ""
+    role = (os.environ.get("AW_ROLE") or ident.get("role") or "ba").strip().lower()
+    if role != "planner" and not _is_planner(root, ident):
+        return ""
+    heavy = [m for m in messages
+             if m.get("expect") in ("ack", "reply") or m.get("type") in TRIAGE_TYPES]
+    if not heavy:
+        return ""
+    ids = " ".join(str(m.get("id")) for m in heavy)
+    return "\n".join([
+        "",
+        "--- Planner：主会话只做索引、派发、拍板；上面这些消息别自己翻代码/CI 日志 ---",
+        "交给 Explore 子 Agent，spawn 时带 AW_MSG_READ=1：",
+        "  调查消息：" + ids,
+        "  只读：msg show <id>、仓库代码；禁止 msg send/ack/claim/watch，禁止改文件",
+        "  回报：每条 ≤3 行（要什么 / 影响谁 / 建议动作），总计 ≤30 行；未确认的单列",
+    ])
+
 def _pending_messages(root: Path, ident: dict, fetch: bool = False) -> list[dict]:
     """发给我的、要求反馈、且还没有 re 回复的消息。"""
     messages = load_all_messages(root, ident["agent_id"], fetch=fetch)
@@ -3718,7 +3742,11 @@ def _emit_watch(ident: dict, messages: list[dict], as_json: bool) -> None:
         print(_msg_line(meta, ident))
 
 def cmd_msg(args) -> int:
-    _reject_subagent("msg")
+    # 子 Agent 只读口子：AW_MSG_READ=1 允许读消息（不推进已读），写操作仍拒绝。
+    read_only = _is_subagent() and (
+        os.environ.get("AW_MSG_READ") or "").strip().lower() in ("1", "true", "yes", "on")
+    if not (read_only and args.action in MSG_READ_ACTIONS):
+        _reject_subagent("msg")
     root = repo_root()
     action = args.action
     aw_init(root)
@@ -3882,7 +3910,11 @@ def cmd_msg(args) -> int:
                 print("（无消息）")
             for meta in show:
                 print(_msg_line(meta, ident, full=args.full))
-        if show and action == "inbox" and not args.no_advance and not args.all:
+            if action == "inbox" and not read_only:
+                card = _planner_triage_card(root, ident, show)
+                if card:
+                    print(card)
+        if show and action == "inbox" and not args.no_advance and not args.all and not read_only:
             _write_read_ids(root, ident["agent_id"],
                             {m["id"] for m in show if m.get("id")}, universe)
         return 0

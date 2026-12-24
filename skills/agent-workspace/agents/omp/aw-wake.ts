@@ -157,9 +157,13 @@ export default function (pi: any) {
       note('recv source=' + source + ' id=' + id + ' root=' + effectiveRoot + ' session=' + (sessionId || '-'))
       const label = source === 'mcp' ? 'bus' : 'local'
       const subject = raw?.subject ? ' ' + raw.subject : ''
+      const hint = ROLE === 'planner'
+        ? '\n\n你是 Planner：先看索引（msg inbox / msg pending），别在主会话里翻代码或 CI 日志；'
+          + '较重的调查写成任务卡交给子 Agent（spawn 时带 AW_MSG_READ=1），主会话只留结论、派发和拍板。'
+        : '\n\n请用 msg inbox 取正文；纯 fyi 可忽略。'
       const text = '[' + label + '] 收到 1 条消息（' + AGENT + '）：\n- ' + id + ' ' +
         (raw?.from || '') + ' ' + (raw?.type || '') + (raw?.expect ? '/' + raw.expect : '') + subject +
-        '\n\n请用 msg inbox 取正文；纯 fyi 可忽略。'
+        hint
       try {
         pi.sendUserMessage(text, { deliverAs: 'steer' })
         note('steer source=' + source + ' id=' + id)

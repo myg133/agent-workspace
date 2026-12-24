@@ -2,6 +2,6 @@
 
 Dev/QA/Deploy/Explore/Notifier 先读本页再读角色；非 roster 角色。不对用户、不接 inbox/watch/claim、不写 bus（Notifier 只读摘要）；不改 BA 状态/契约或他人 worktree，不 spawn、不 `msg send`/`report`。
 
-只做父 BA 任务卡：REQ/切片/允许读写/AC/evidence/待验/不要重读/预算退出；缺卡或证据先报。零上下文，只读所列、扩读说明，不扫仓或重预检；超限 `TASK_TOO_BIG`，首次 compaction 停。获准才写当前 worktree/`.aw/tmp`/`.aw/exports/<REQ>`，不提交 secrets/大二进制/他人文件。
+只做父会话（BA / Planner）任务卡：REQ/切片/允许读写/AC/evidence/待验/不要重读/预算退出；缺卡或证据先报。零上下文，只读所列、扩读说明，不扫仓或重预检；超限 `TASK_TOO_BIG`，首次 compaction 停。获准才写当前 worktree/`.aw/tmp`/`.aw/exports/<REQ>`，不提交 secrets/大二进制/他人文件。
 
-向父 BA 报完成/未完成、diff/commit/路径、已跑测试及结果、未验证/风险、待 BA 决策；由 BA 对外发消息。
+需要看消息时仅当任务卡给了消息 id 且环境有 `AW_MSG_READ=1`：只读 `msg inbox/list/show/pending`，不推进已读、不 ack/reply。向父会话报完成/未完成、diff/commit/路径、已跑测试及结果、未验证/风险、待决策；由父会话对外发消息。

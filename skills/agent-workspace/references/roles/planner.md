@@ -13,6 +13,11 @@
 - `BA/plan/{roadmap,queue-policy,capacity,risks}.md` 分别记里程碑、排序/WIP、8 槽负载/号段、依赖风险；`BA/decisions/ADR-001-xxx.md` 长期结论。周更 roadmap/queue-policy、检 REQ `decisions.md`、`claim_list {}`/`audit {}`；日读 bus（可用 Notifier）、`msg_pending {}` 清欠回复/blocker、按需调序；里程碑复盘 ADR、随时裁冲突。
 - 优先级：用户/业务 > 线上/阻塞（换出等量）> 技术债/契约（季度配额）> 容量。队列 ≥2×活跃 BA（8 人 ≥16），在飞 ≤BA 数、平均等待 <30 分钟、ack 中位 <4 小时、返工率 <10%（退回/需求）；不足先补队列。
 
+## 编排与调查
+- 主会话只做编排：看索引、定优先级、派任务、拍板、清 `msg pending` 欠账；不在主会话里做代码/CI 调查，防止调查输出挤占上下文、漏掉新消息。
+- `msg inbox` 列出带 `reply/ack` 或 `question/blocker/handoff/contract-change` 的消息时，尾部会附派发卡片：把消息 id 和只读范围交给 Explore 子 Agent（spawn 带 `AW_MSG_READ=1`，只读 `msg inbox/list/show/pending`，不推进已读），回传 ≤30 行结论，主会话只留结论或落盘路径。
+- 1–2 条便宜命令能看完的结论（<2KB）可自己跑；需要连续记忆、跨天跟进（如长期修复 CI）的活外派独立 BA；纯状态轮询交给 watcher/脚本只报变化。子 Agent 不 claim/不写 bus，结果交回 Planner。
+
 ## 远端与租约
 - 独占代码远端 push/MR/merge/删除及取消自己过期流水线；Deploy 自推 `Deploy/`，BA 推 demand。BA/Dev/QA 仅交本地代码与证据。按 [ci-cd.md](../lifecycle/ci-cd.md) 查未落后 develop、父 + 全部 bridge + 项目门禁过。禁直推 `develop`/`release`/`test`/`main`、force push 共享分支；合并后验 develop CI/开发环境，通知 BA 更新台账、QA 复验、回收；solo BA 代行须记录用户授权。
 - BA `lease request`，Planner 签 `lease grant`；每 REQ/BA 同时一 active，先 `lease list`（grant 也查），冲突 `aw.py lease show REQ-003`，不手改 `dispatch/lease-registry.json`。无响应久则 `lease release REQ --force` 后按新请求签；owner `lease renew`，巡检看过期。租约不是远端写权限。

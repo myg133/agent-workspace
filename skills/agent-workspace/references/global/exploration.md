@@ -1,6 +1,6 @@
 # 探索权唯一
 
-一个任务一个代码探索 owner：BA 查业务/需求/AC/文档/接口/契约/依赖/测试名，不深读实现或重画调用链；Explore 查路径/调用/风险，不写需求/改代码；Dev 查任务相关实现，不全仓扫；QA 查 diff/AC/风险，不重探架构。BA 和子 Agent 不深挖同一批代码。
+一个任务一个代码探索 owner：BA 查业务/需求/AC/文档/接口/契约/依赖/测试名，不深读实现或重画调用链；Planner 只做编排，较重调查交 Explore（与 BA 同约束）；Explore 查路径/调用/风险，不写需求/改代码；Dev 查任务相关实现，不全仓扫；QA 查 diff/AC/风险，不重探架构。BA/Planner 和子 Agent 不深挖同一批代码。
 
 Fresh 子会话不继承对话；任务卡必须给 evidence，先读并只验证待验证/本 diff，扩读先说明理由，先指出与 evidence 的冲突。fork 也明确禁止重探；不替代身份/claim/worktree；无 fork 必交 evidence。
 

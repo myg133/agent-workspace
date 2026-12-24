@@ -226,6 +226,21 @@ class SingleCase(unittest.TestCase):
             self.assertNotEqual(out.returncode, 0, args)
             self.assertIn("SUBAGENT_NO_", out.stderr, args)
 
+    def test_subagent_read_only_msg_with_flag(self):
+        sender = dict(self.env, AW_AGENT_ID="ba-2", AW_SESSION_ID="sess-2")
+        sent = run(["msg", "send", "--to", "ba-1", "--type", "question",
+                    "--body", "hello"], self.tmp, sender)
+        self.assertEqual(sent.returncode, 0, sent.stderr)
+        env = dict(self.env, AW_SUBAGENT="1", AW_MSG_READ="1")
+        ro = run(["msg", "inbox", "--json"], self.tmp, env)
+        self.assertEqual(ro.returncode, 0, ro.stderr)
+        self.assertEqual(len(json.loads(ro.stdout)), 1)
+        again = run(["msg", "inbox", "--json"], self.tmp, self.env)
+        self.assertEqual(len(json.loads(again.stdout)), 1)
+        blocked = run(["msg", "send", "--to", "ba-2", "--body", "x"], self.tmp, env)
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn("SUBAGENT_NO_", blocked.stderr)
+
     def test_subagent_session_shape_blocks_messages(self):
         # omp 子 agent：AW_SUBAGENT 不注入，只靠 PI_SESSION_FILE 形状识别
         env = dict(self.env)

@@ -3,7 +3,7 @@ name: agent-workspace
 description: 多 Agent（multi-agent）协作工作区（workspace/single），用于初始化/迁移、并行需求、分支污染排查、Git worktree/回收、claim/WIP=1、queue、handoff/resume、REQ/状态与缺陷、发布/回滚、MCP/bus/MQTT/wake；按 Planner/BA/Guide/Dev/QA/Deploy/Explore/Notifier 分工。single 适合不改代码布局、独立 docs 仓库 + 本地 .aw。普通单 Agent 编码、一次性脚本、纯 review 不用；已有 BA/Planner 身份或 claim/worktree 时仍用。
 metadata:
   short-description: 多 Agent 协作工作区（workspace/single）
-  version: 2.13.0
+  version: 2.14.0
 ---
 
 # Agent Workspace
@@ -14,7 +14,7 @@ metadata:
 
 - 一个 REQ 一个 worktree，合并/关闭即回收；WIP=1，BA 本人先 claim 后派单，BA 独写状态，契约只由 owner 批。远端代码 push/MR/合并/删除归 Planner；BA/Dev/QA 交本地提交、分支及 HEAD。CI 绿必须含全部 bridge 子流水线。
 - BA 收用户任务先 `msg report` 给 active Planner，否则广播；团队跨机另需 BA `lease request` → Planner `lease grant` → BA `claim next/take/adopt --lease`，本机锁不能替代租约。
-- BA 只做业务/文档探索和任务预检，不实现/测试/部署（哪怕单文件或十轮内），分别派 Dev/QA/Deploy；Explore/Dev 独占代码探索。fresh 子 Agent 只按任务卡校验 evidence/HEAD/入口/测试命令，首次 compaction 即停。子 Agent 不接 inbox、不 watch/claim/写 bus，结果交父 BA。
+- BA 只做业务/文档探索和任务预检，不实现/测试/部署（哪怕单文件或十轮内），分别派 Dev/QA/Deploy；Planner 只做索引/派发/拍板，较重调查派 Explore（子 Agent spawn 带 `AW_MSG_READ=1` 只读看消息）；Explore/Dev 独占代码探索。fresh 子 Agent 只按任务卡校验 evidence/HEAD/入口/测试命令，首次 compaction 即停。子 Agent 不接 inbox、不 watch/claim/写 bus，结果交父会话。
 - 仅写项目根/当前 worktree，临时 `.aw/tmp/`、导出 `.aw/exports/<REQ>/`；禁盘根、`%TEMP%`、Desktop、Downloads、`..` 逃逸。换班 handoff → 停旧进程 → 同 `AW_AGENT_ID` resume。
 - 默认无实现注释、TODO/FIXME、注释掉的代码/交班留言；原生 Lint：ESLint/Ruff/golangci-lint/clippy+fmt；Rust 构建用 sccache + cargo-sweep；不得放宽规则。QA 维护台账（workspace `BA/bugs/`，single `<docs_root>/bugs/`），BA 提交；未关闭 P0/P1 阻塞合并/发布。
 - 代码门禁：`python <skill>/scripts/aw.py lint comments --staged`；`aw.py hook install --pre-commit` / `aw.py hook status --pre-commit`，装在 workspace 仓库或 single 的 `code_root` Git 仓库。

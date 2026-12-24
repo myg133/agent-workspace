@@ -140,6 +140,47 @@ class WorkspaceCase(unittest.TestCase):
         after = json.loads(path.read_text(encoding="utf-8"))["session_id"]
         self.assertEqual(before, after)
 
+    def test_subagent_msg_read_only_needs_flag(self):
+        run(["agent", "register", "ba-1"], self.repo / "BA", agent=None)
+        run(["msg", "send", "--to", "all", "--body", "hello"], self.repo, agent="ba-1")
+        out = run(["msg", "inbox"], self.repo, agent="ba-1",
+                  extra_env={"AW_SUBAGENT": "1"})
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("SUBAGENT_NO_", out.stderr)
+
+        ro = run(["msg", "inbox", "--full"], self.repo, agent="ba-1",
+                 extra_env={"AW_SUBAGENT": "1", "AW_MSG_READ": "1"})
+        self.assertEqual(ro.returncode, 0, ro.stderr)
+        self.assertIn("hello", ro.stdout)
+        mid = ro.stdout.split("id=")[1].split()[0]
+        shown = run(["msg", "show", mid], self.repo, agent="ba-1",
+                    extra_env={"AW_SUBAGENT": "1", "AW_MSG_READ": "1"})
+        self.assertEqual(shown.returncode, 0, shown.stderr)
+        pending = run(["msg", "pending"], self.repo, agent="ba-1",
+                      extra_env={"AW_SUBAGENT": "1", "AW_MSG_READ": "1"})
+        self.assertEqual(pending.returncode, 0, pending.stderr)
+
+        # 只读：不推进已读
+        again = run(["msg", "inbox", "--full"], self.repo, agent="ba-1")
+        self.assertIn("hello", again.stdout)
+        blocked = run(["msg", "send", "--to", "all", "--body", "x"], self.repo,
+                      agent="ba-1", extra_env={"AW_SUBAGENT": "1", "AW_MSG_READ": "1"})
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn("SUBAGENT_NO_", blocked.stderr)
+
+    def test_planner_inbox_shows_triage_card(self):
+        self._register("ba-1")
+        run(["agent", "register", "planner-1", "--role", "planner"], self.repo / "BA", agent=None)
+        run(["msg", "send", "--to", "planner-1", "--type", "question", "--body", "check this"],
+            self.repo, agent="ba-1")
+        out = run(["msg", "inbox"], self.repo, agent="planner-1",
+                  extra_env={"AW_ROLE": "planner"})
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("交给 Explore 子 Agent", out.stdout)
+        self.assertIn("AW_MSG_READ=1", out.stdout)
+        ba = run(["msg", "inbox", "--all", "--no-advance"], self.repo, agent="ba-1")
+        self.assertNotIn("交给 Explore 子 Agent", ba.stdout)
+
     def test_repo_option_selects_other_workspace(self):
         other = self.tmp / "other"
         run(["init", str(other), "--name", "Other"], self.tmp)

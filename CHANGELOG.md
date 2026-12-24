@@ -2,6 +2,16 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。
 
+## [2.14.0] - 2026-12-24
+
+### 新增：Planner 只做编排，调查派子 Agent
+
+- Planner `msg inbox` 尾部对 `reply/ack` 或 `question/blocker/handoff/contract-change` 消息附派发卡片：消息 id、只读范围、回报上限，提示交给 Explore 子 Agent，不在主会话翻代码/CI 日志。
+- 子 Agent 只读消息口子：`AW_MSG_READ=1` 允许 `msg inbox/list/show/pending`，强制不推进已读；`send/ack/reply/flush/watch/claim` 仍拒绝。single 模式 `msg inbox` 同步（强制只读，不 consume）。
+- OMP / DSH 唤醒文案按角色区分：Planner 唤醒改为“先看索引、较重调查派子 Agent”，BA 保持原提示。
+- 同步 `planner.md`（编排与调查）、`explore.md`、`subagent-contract.md`、`exploration.md`、`messaging.md`、SKILL.md 规则。
+- 新增 workspace / single 只读消息与 Planner 派发卡片测试。
+
 ## [2.13.0] - 2026-12-23
 
 ### 精简：MCP 工具面收缩到 30 个

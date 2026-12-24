@@ -771,7 +771,11 @@ def consume(root, agent, rows):
     save_ids(path, ids_at(path) | {str(m["id"]) for m in rows}, 5000)
 
 def cmd_msg(args):
-    reject_subagent("msg")
+    read_only = (aw_core.is_subagent()
+                 and (os.environ.get("AW_MSG_READ") or "").strip().lower() in ("1", "true", "yes", "on")
+                 and args.action in (None, "inbox"))
+    if not read_only:
+        reject_subagent("msg")
     root, cfg = load_config(args)
     agent = identify(root, args)["agent_id"]
     action = args.action
@@ -809,7 +813,7 @@ def cmd_msg(args):
     else:
         for m in rows:
             print("%s\t%s\t%s\t%s\t%s\t%s" % (*fields(m, "id", "at", "from", "type", "expect"), m.get("subject") or ""))
-    if rows and not args.peek: consume(root, agent, rows)
+    if rows and not args.peek and not read_only: consume(root, agent, rows)
     return 0
 
 
