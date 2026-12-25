@@ -1,4 +1,4 @@
-# 唤醒插件（omp / pi / DSH / Codex）
+# 唤醒插件（omp / pi / DSH / Codex / Antigravity CLI）
 
 同仓库 `aw.py watch --ensure --interval 5` / `aw.py watch --status`（MQTT 约 1s，否则 interval，复用已有 watcher）。一 agent 一进程/终端/插件，AW_AGENT_ID 不写死在共享配置。插件只 wake，不用 inbox 代消费、不回复/ack/claim。通知仅 id/from/type/expect/subject 等摘要，无正文；bus 是审计，`msg_inbox` 取正文。卸载删插件并重启，watcher 可保留。
 
@@ -62,3 +62,13 @@ python "$skill\agents\codex\aw_wake.py" --agent $agent --thread $thread
 `--check` 仅验身份/CLI/wake，不启动 watcher、不写 seen、不证明在线；`--once` 实际处理一次。每秒查 wake；首启默认存量作基线，只有要处理存量才首加 `--include-existing`。同批合并，10s 间隔；只送固定只读提醒+条数，不送主题/正文/发件人。`.aw/codex-wake/<agent>.json` 持久化最近 2000 已入队 ID 和待重试 ID；每仓每 agent 一监听，常驻失败 2–60s 退避。CLI 超时/入队未落盘崩溃可能重复；watcher 仅有限摘要，完整待办看 Bus。只 `codex queue --thread … --message … --resume`，不起新会话。
 
 用另一 Agent 定向发新消息，核对 watcher ID、插件日志与目标线程，重启不重入同 ID。`session mismatch`/`shared session` 查 UUID 和 .aw/sessions，冲突按换班别覆盖；`watching` 后无通知查状态/收件人/wake 时戳/首启基线；`queued-only` 查 `codex app-server daemon version`、在原线程看队列防重投（桌面运行未必有 daemon）；`resume-requested` 只是请求成功，须在目标线程确认起轮；`codex queue failed` 查线程归属与 CLI 参数支持。共同验证最终 `msg_inbox` 看到同 ID。
+
+## 5. Antigravity CLI (agy)
+
+[Antigravity CLI 唤醒插件](../../agents/agy/aw-wake/) 是可移植的原生 `agy` 插件（含 `plugin.json`、`hooks.json`、`mcp_config.json`、`rules/`、`skills/` 与 `scripts/`），支持零 token 轮询的后台空闲唤醒、回合结束漏消息保护、持续待命自动重挂提醒、子 Agent 越权拦截和主会话 `AW_SESSION_ID` 自动注入（不注入 `AW_AGENT_TOKEN`）。
+
+- **安装**：在插件目录运行 `./install.sh`（默认安装到 `~/.gemini/config/plugins/aw-wake`，并软链 `~/.local/bin/aw-agy -> ~/.gemini/config/plugins/aw-wake/scripts/aw-agy.sh`）；如本机 `agent-workspace` 尚未包含 `ANTIGRAVITY_*` 支持，可加 `--apply-patch`。卸载用 `./install.sh --uninstall`。
+- **启动隔离会话**：在包含 `.aw/` 的仓库下运行 `aw-agy <agent-id> ba`（默认 `--no-server` 隔离 LS/MCP 进程；可选 `--repo <path>` / `--shared-server`）。
+- **空闲待命**：会话内输入 `/aw-wake` 在后台启动 `wait_wake.py`（`WaitMsBeforeAsync=500, IsDaemon=false`）；新消息抵达 `.aw/wake/<agent>.json` 后退出并唤醒会话。Planner 角色（`AW_ROLE=planner`）唤醒文案会提示先看索引并将较重调查交给子 Agent。
+- **Hooks 与 MCP**：`SessionStart` 做路由与 watcher 预检；`PreToolUse` 拦截子 Agent 调用 bus/inbox/claim/lease/watch/session 并为主会话注入 `AW_SESSION_ID`；`Stop` 做漏消息兜底与持续待命自动重挂提醒；`scripts/aw-mcp-agy.sh` 自动探测 `python3` 与 `agent-workspace/scripts/aw_mcp.py`（可用 `AW_SKILL_SCRIPTS` / `AW_PYTHON_BIN` 覆盖）。
+- **诊断与开关**：`wait_wake.py --check`（只读校验 `route-ok`）、`--status`（查看 route/watcher/standby/日志）、`--standby-off`（退出持续待命）。默认 `AW_WAKE_SAFE_PROMPT=1` 仅提示数量与 ID；`AW_WAKE_DISABLE=1` 禁用整套插件，`AW_WAKE_STOP_HOOK=0` / `AW_WAKE_PRETOOL_HOOK=0` / `AW_WAKE_AUTO_REARM=0` 可按需关闭单项。

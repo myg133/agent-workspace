@@ -298,7 +298,8 @@ class WorkspaceCase(unittest.TestCase):
 
     def test_mcp_call_marks_session_non_authoritative(self):
         proc = self._mcp(extra_env={
-            "PI_SESSION_ID": "", "DSH_SESSION_ID": "", "CLAUDE_SESSION_ID": ""})
+            "PI_SESSION_ID": "", "DSH_SESSION_ID": "", "CLAUDE_SESSION_ID": "",
+            "ANTIGRAVITY_CONVERSATION_ID": "", "ANTIGRAVITY_ROOT_CONVERSATION_ID": ""})
         try:
             call = self._mcp_tool(proc, "claim_list", {})
             payload = json.loads(call["result"]["content"][0]["text"])
@@ -449,7 +450,8 @@ class WorkspaceCase(unittest.TestCase):
 
     def test_mcp_first_call_records_session(self):
         proc = self._mcp(agent=None, extra_env={
-            "PI_SESSION_ID": "", "DSH_SESSION_ID": "", "CLAUDE_SESSION_ID": ""})
+            "PI_SESSION_ID": "", "DSH_SESSION_ID": "", "CLAUDE_SESSION_ID": "",
+            "ANTIGRAVITY_CONVERSATION_ID": "", "ANTIGRAVITY_ROOT_CONVERSATION_ID": ""})
         try:
             call = self._mcp_tool(proc, "claim_list", {"agent_id": "ba-lazy"})
             payload = json.loads(call["result"]["content"][0]["text"])
@@ -715,7 +717,8 @@ class WorkspaceCase(unittest.TestCase):
     def test_session_generated_is_proc_pid(self):
         run(["agent", "whoami"], self.repo, agent="ba-3", extra_env={
             "AW_SESSION_ID": "", "PI_SESSION_ID": "",
-            "DSH_SESSION_ID": "", "CLAUDE_SESSION_ID": ""})
+            "DSH_SESSION_ID": "", "CLAUDE_SESSION_ID": "",
+            "ANTIGRAVITY_CONVERSATION_ID": "", "ANTIGRAVITY_ROOT_CONVERSATION_ID": ""})
         data = json.loads((self.repo / ".aw" / "sessions" / "ba-3.json")
                           .read_text(encoding="utf-8"))
         self.assertTrue(data["session_id"].startswith("proc-"))
@@ -740,7 +743,9 @@ class WorkspaceCase(unittest.TestCase):
         # generated 进程不得覆盖真实 session_id
         run(["agent", "whoami"], self.repo, agent="tree", extra_env={
             "AW_SESSION_ID": "", "PI_SESSION_ID": "",
-            "DSH_SESSION_ID": "", "CLAUDE_SESSION_ID": "", "AW_FROM_MCP": "1"})
+            "DSH_SESSION_ID": "", "CLAUDE_SESSION_ID": "",
+            "ANTIGRAVITY_CONVERSATION_ID": "", "ANTIGRAVITY_ROOT_CONVERSATION_ID": "",
+            "AW_FROM_MCP": "1"})
         second = json.loads(map_path.read_text(encoding="utf-8"))
         self.assertEqual(second["session_id"], "map-real")
         sess = json.loads((self.repo / ".aw" / "sessions" / "tree.json")
@@ -754,7 +759,8 @@ class WorkspaceCase(unittest.TestCase):
         map_path = self.repo / ".aw" / "sessions" / "tree.map.json"
         before = json.loads(map_path.read_text(encoding="utf-8"))["session_id"]
         proc = self._mcp(agent=None, extra_env={
-            "PI_SESSION_ID": "", "DSH_SESSION_ID": "", "CLAUDE_SESSION_ID": ""})
+            "PI_SESSION_ID": "", "DSH_SESSION_ID": "", "CLAUDE_SESSION_ID": "",
+            "ANTIGRAVITY_CONVERSATION_ID": "", "ANTIGRAVITY_ROOT_CONVERSATION_ID": ""})
         try:
             for rid in range(30, 35):
                 call = self._mcp_tool(proc, "claim_list", {"agent_id": "tree"}, rid=rid)

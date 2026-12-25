@@ -158,7 +158,7 @@ bun run bus-report.ts serve --remote git@github.com:you/your-repo.git --out ./ou
 
 > 这是独立仓库，不属于本 skill；本仓库只负责写 bus，它负责读 bus。
 
-## 唤醒插件（omp / pi / DSH / Codex）
+## 唤醒插件（omp / pi / DSH / Codex / Antigravity CLI）
 
 watcher 只写 `.aw/wake/<agent>.json`；“有新消息 → 模型起一轮”需要客户端插件：
 
@@ -167,6 +167,7 @@ watcher 只写 `.aw/wake/<agent>.json`；“有新消息 → 模型起一轮”�
 | omp / pi | `skills/agent-workspace/agents/omp/aw-wake.ts` | 统一插件：MCP notification + wake 文件，按消息 id 去重 |
 | DSH | `agents/dsh/aw-wake/` | 轮询 wake 文件，调用 `agent.followup()` |
 | [Codex 启动与排障](skills/agent-workspace/references/global/agent-plugins.md#4-codex) | [aw_wake.py](skills/agent-workspace/agents/codex/aw_wake.py) | 独立监听 wake 文件，通过 `codex queue --thread … --resume` 定向唤醒 |
+| [Antigravity CLI (agy)](skills/agent-workspace/references/global/agent-plugins.md#5-antigravity-cli-agy) | [agents/agy/aw-wake/](skills/agent-workspace/agents/agy/aw-wake/) | 原生插件：`SessionStart`/`PreToolUse`/`Stop` hooks + 后台 `wait_wake.py` 唤醒 + `aw-agy` 隔离启动器 |
 
 安装、环境变量与自证日志见
 [agent-plugins.md](skills/agent-workspace/references/global/agent-plugins.md)。
