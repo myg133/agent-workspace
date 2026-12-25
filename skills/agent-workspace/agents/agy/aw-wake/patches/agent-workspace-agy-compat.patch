@@ -1,0 +1,55 @@
+diff --git a/skills/agent-workspace/scripts/aw_core.py b/skills/agent-workspace/scripts/aw_core.py
+index 1111111..2222222 100644
+--- a/skills/agent-workspace/scripts/aw_core.py
++++ b/skills/agent-workspace/scripts/aw_core.py
+@@ -82,7 +82,11 @@ def win_no_window() -> dict:
+ 
+ def subagent_session() -> bool:
+     path = (os.environ.get("PI_SESSION_FILE") or "").strip()
+-    return bool(path) and Path(path).parent.suffix == ".jsonl"
++    if bool(path) and Path(path).parent.suffix == ".jsonl":
++        return True
++    root_id = (os.environ.get("ANTIGRAVITY_ROOT_CONVERSATION_ID") or "").strip()
++    conv_id = (os.environ.get("ANTIGRAVITY_CONVERSATION_ID") or "").strip()
++    return bool(root_id and conv_id and root_id != conv_id)
+ 
+ 
+ def is_subagent() -> bool:
+diff --git a/skills/agent-workspace/scripts/aw_mcp.py b/skills/agent-workspace/scripts/aw_mcp.py
+index 1111111..2222222 100644
+--- a/skills/agent-workspace/scripts/aw_mcp.py
++++ b/skills/agent-workspace/scripts/aw_mcp.py
+@@ -52,7 +52,7 @@ def run_aw(argv, agent=None, token=None, timeout=180):
+         env["AW_SESSION_ID"] = os.environ["AW_SESSION_ID"]
+         env.setdefault("AW_SESSION_SOURCE", os.getenv("AW_SESSION_SOURCE") or "AW_SESSION_ID")
+     else:
+-        for key in ("PI_SESSION_ID", "DSH_SESSION_ID", "CLAUDE_SESSION_ID"):
++        for key in ("PI_SESSION_ID", "DSH_SESSION_ID", "CLAUDE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID"):
+             if value := os.getenv(key, "").strip():
+                 env.update(AW_SESSION_ID=value, AW_SESSION_SOURCE=key)
+                 break
+diff --git a/skills/agent-workspace/scripts/aw_single.py b/skills/agent-workspace/scripts/aw_single.py
+index 1111111..2222222 100644
+--- a/skills/agent-workspace/scripts/aw_single.py
++++ b/skills/agent-workspace/scripts/aw_single.py
+@@ -143,7 +143,7 @@ def _identity(args):
+     agent = (getattr(args, "agent", None) or os.getenv("AW_AGENT_ID") or "").strip()
+     if not agent:
+         raise ToolError("MISSING_AGENT_ID\n提供 --agent 或设置 AW_AGENT_ID", 2)
+-    for key in ("AW_SESSION_ID", "PI_SESSION_ID", "DSH_SESSION_ID", "CLAUDE_SESSION_ID"):
++    for key in ("AW_SESSION_ID", "PI_SESSION_ID", "DSH_SESSION_ID", "CLAUDE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID"):
+         sid = os.getenv(key, "").strip()
+         if sid:
+             return dict(agent_id=agent, session_id=sid, session_source=key)
+diff --git a/skills/agent-workspace/scripts/aw_workspace.py b/skills/agent-workspace/scripts/aw_workspace.py
+index 1111111..2222222 100644
+--- a/skills/agent-workspace/scripts/aw_workspace.py
++++ b/skills/agent-workspace/scripts/aw_workspace.py
+@@ -784,6 +784,7 @@ SESSION_ENV = (
+     ("PI_SESSION_ID", "PI_SESSION_ID"),
+     ("DSH_SESSION_ID", "DSH_SESSION_ID"),
+     ("CLAUDE_SESSION_ID", "CLAUDE_SESSION_ID"),
++    ("ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_CONVERSATION_ID"),
+ )
+ 
+ SESSION_MAP_VERSION = 2

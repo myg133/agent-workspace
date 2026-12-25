@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "aw": {
+      "command": "python3",
+      "args": [
+        "-c",
+        "import os, pathlib, sys; root = os.environ.get('PLUGIN_ROOT') or str(pathlib.Path.home() / '.gemini' / 'config' / 'plugins' / 'aw-wake'); script = os.path.join(root, 'scripts', 'aw-mcp-agy.sh'); os.execvp('bash', ['bash', script, *sys.argv[1:]])"
+      ]
+    }
+  }
+}
