@@ -23,7 +23,7 @@ aw.py mcp print
 
 - 调用显式 `agent_id` 转 `--agent`（优先），其次每次读环境 `AW_AGENT_ID`；都无且反查未命中报 `MISSING_AGENT_ID`。无显式/环境身份才用 by-session（冲突留声明并 warn）；共用 MCP 进程时每调用必须附 agent_id，不在共享配置写死 AW_AGENT_ID。首次带 agent_id 绑定通知身份，后续异名只影响该调用、不改通知绑定（stderr `已绑定 X，忽略 Y`），不是把工具身份缓存死。
 - session 优先 `--session` > `AW_SESSION_ID` > `PI_SESSION_ID` > `DSH_SESSION_ID` > `CLAUDE_SESSION_ID` > `proc-<pid>`；实际来源进 `.aw/sessions/<agent>.json` 的 session_source（generated/mcp 等）。启动设 `AW_AGENT_PID` 为 MCP pid；调用带 `AW_FROM_MCP=1` 不写权威 map。字段、v3/ map_version=2、反查与节流见 [并发](concurrency.md)。MCP 调用产生的 `session_source=mcp` 记录只是进程/配置身份，`proc-*` 不作 claim 会话依据；真实 session 与 PID 用 shell `aw.py agent whoami --json` / `aw.py agent presence --json`，或调用 MCP 时显式传 `session`。DSH 同 profile 多会话显式 agent_id 或独立 profile。
-- 按 agent 启用：`aw.py agent register pcA-ba-1 --role ba --issue-token`（REGISTERED + TOKEN 只显示一次），或 `--token <t>`；无参兼容不验。roster 只存 SHA-256，值私交本人，不提交；调用传 `token` 或 env `AW_AGENT_TOKEN`，CLI 全局 `--agent-token <t>`；缺/错 `BAD_TOKEN` 不执行。`aw.py agent token pcA-ba-1` 轮换即时失效。无 token 只能校验自报名是否 active；注册信任 BA/plan/agents.json 写权限。
+- 按 agent 启用：`aw.py agent register pcA-ba-1 --role ba --issue-token`（REGISTERED + TOKEN 只显示一次），或 `--token <t>`；无参兼容不验。role 可为 `ba` / `planner` / `user-delegate`；团队下自注册 pending，Planner 激活；已注册改角色需 Planner token。roster 只存 SHA-256，值私交本人，不提交；调用传 `token` 或 env `AW_AGENT_TOKEN`，CLI 全局 `--agent-token <t>`；缺/错 `BAD_TOKEN` 不执行。`aw.py agent token pcA-ba-1` 轮换即时失效。无 token 只能校验自报名是否 active；注册信任 BA/plan/agents.json 写权限。
 
 ## 主动通知
 
@@ -44,14 +44,14 @@ aw.py mcp print
 | lease request/grant/renew/release/list | `lease_request` / `lease_grant` / `lease_renew` / `lease_release` / `lease_list`；request=ttl/branch/note，grant=to/ttl/branch/note（Planner），renew=ttl，release=force/note，list=json/all/no_fetch；[租约](leases.md) |
 | `aw.py claim next` / `aw.py claim take REQ` / `aw.py claim adopt REQ` | `claim_next`（--ignore-unread→ignore_unread）、`claim_take`（req）、`claim_adopt`（branch）；next/take 的 --ignore-pending→ignore_pending，团队需 `lease` |
 | claim release / `aw.py claim list` | `claim_release`（remove_worktree/force）、`claim_list` |
-| msg send/report/inbox/list/ack/wait/pending/reply | `msg_send`（同字段）、`msg_report`（Planner 否则 all）、`msg_inbox`（all/limit/full）、`msg_list`（含已读审计）、`msg_ack`（reject/note）、`msg_wait`、`msg_pending`（overdue）、`msg_reply`（id/body/type） |
+| msg send/report/inbox/list/ack/wait/pending/reply | `msg_send`（同字段）、`msg_report`（team 仅 user-delegate 发 Planner，否则 all）、`msg_inbox`（all/limit/full）、`msg_list`（含已读审计）、`msg_ack`（reject/note）、`msg_wait`、`msg_pending`（overdue）、`msg_reply`（id/body/type） |
 | agent roster / agent register / activate / deactivate / publish / exit | `agent_roster` / `agent_register` / `agent_activate` / `agent_deactivate` / `agent_publish`（commit+push demand）/ `agent_exit` |
 
 CLI-only：`agent whoami` / `agent check` / `agent presence`（真实 session、PID 与状态）、`lease show`、`claim doctor`、`msg show` / `msg flush`、`queue add|list|sync`、`onboard`、`hook install|status`、`transport status`、`schema`；另有 `msg watch`（MCP 用 msg_wait）、`transport set`、`agent handoff/resume`（写真实 map）、`agent bind/unbind`（MCP 用 agent_id）、`agent bootstrap`/`agent token`（人类信任边界）、`init/migrate/upgrade`（运维）、`mcp install`。MCP 客户端要按 id 看消息时用 `msg_inbox {"all":true,"json":true}`（含正文）；要租约历史用 `lease_list {"all":true}`。
 
 返回 JSON 文本 `{ok,exit_code,stdout,stderr,agent}`。0 成功、3 业务拒绝、4 未读门禁，均 `isError=false`；`ALREADY_HOLDING`/`UNREAD_MESSAGES` 在 stdout 首行。Planner/BA 注册后 publish，别机 pull --rebase；发送前先 pull；roster JSON `id/role/status/host/session_alive`，离岗 deactivate、收工 exit。
 
-`msg_send`/`msg_ack` 仅 BA/Planner；子 Agent 用 AW_ROLE=dev/roster dev，不复用 BA。`msg_wait` 优先于轮询，参数 timeout（≤120s）/interval/consume、过滤 thread/contract/type/sender。命中 `{"found":true,"count":N,"messages":[...]}` exit 0；超时 found:false exit 3；默认不消费，consume:true 或 inbox 才推进。
+`msg_send`/`msg_ack` 仅 BA/Planner/user-delegate；workspace 有 active Planner 时 `msg report` 与 `decision` 仅 user-delegate（decision 也可 Planner），BA 转述不算用户意图。子 Agent 用 AW_ROLE=dev/roster dev，不复用 BA。`msg_wait` 优先于轮询，参数 timeout（≤120s）/interval/consume、过滤 thread/contract/type/sender。命中 `{"found":true,"count":N,"messages":[...]}` exit 0；超时 found:false exit 3；默认不消费，consume:true 或 inbox 才推进。
 
 ## Linux / macOS
 

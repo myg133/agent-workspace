@@ -10,7 +10,7 @@
 
 ## 名册和退出
 
-Planner 管 `BA/plan/agents.json`（demand）。`agent_register {"name":"pcA-ba-1","role":"ba"}`；team 自注册 pending 由 Planner `agent_activate`，solo 自注册 active；`agent_roster` 看名册/会话，`agent_deactivate` 停用。注册只写本地，`agent publish`（MCP `agent_publish`）推 demand 后别机 `git pull --rebase` 才可见。
+Planner 管 `BA/plan/agents.json`（demand）。`agent_register {"name":"pcA-ba-1","role":"ba"}`；角色 `ba` / `planner` / `user-delegate`；team 自注册 pending 由 Planner `agent_activate`，solo 自注册 active；已注册改角色需 Planner token。`agent_roster` 看名册/会话，`agent_deactivate` 停用。注册只写本地，`agent publish`（MCP `agent_publish`）推 demand 后别机 `git pull --rebase` 才可见。
 
 注册 `--issue-token` 自动生成或 `--token <t>` 指定；一次性打印 `TOKEN <name> <t>`，只存 SHA-256 哈希，值私交对应 agent 不提交。MCP 参数 `token` / env `AW_AGENT_TOKEN`，CLI 全局 `--agent-token <t>`；缺/错 `BAD_TOKEN`，`aw.py agent token <name>` 轮换且旧值立即失效。未开启令牌兼容不校验。
 

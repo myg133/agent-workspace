@@ -5,11 +5,12 @@
 ## 启用、名册、换班
 - 首位由人执行 `aw.py agent register planner-1 --role planner --issue-token`，保留 `REGISTERED`/`TOKEN`，即使未来加鉴权也允许空名册 bootstrap；bootstrap/token 仅 CLI。环境 `AW_AGENT_ID=planner-1`（如 `pcA-planner`）、`AW_ROLE=planner`、`AW_AGENT_TOKEN=<token>`。工具使用 MCP、每次携 `agent_id` + `token`（[MCP](../global/mcp.md)）；`agent_publish {}` 后 `agent_roster {}` 查 team。
 - solo 无 active Planner，BA 写 `BA/plan/`、`claim_take {"req":"REQ-xxx"}` 无需争队列。切 team：注册 + `agent publish`；Planner 接管 roadmap/queue-policy，BA 停写 plan、`claim next`，按需增槽。
-- `BA/plan/agents.json` 独占消息资格。BA 自注册 `pending`，Planner `agent_activate {"name":"pcA-ba-1"}` 后才收发；离岗 `agent_deactivate {"name":"pcC-ba-2"}` 不删历史；需 Planner token；`agent_publish {}` 推 demand。周比 `agent_roster {}` / `claim_list {}` 清从未上线 active。
+- `BA/plan/agents.json` 独占消息资格。BA / user-delegate 自注册 `pending`，Planner `agent_activate {"name":"pcA-ba-1"}` 后才收发；离岗 `agent_deactivate {"name":"pcC-ba-2"}` 不删历史；需 Planner token；`agent_publish {}` 推 demand。周比 `agent_roster {}` / `claim_list {}` 清从未上线 active。
 - 规划 ≤60 轮 / 8 万上下文；只读计划/队列/ADR/必要摘要。巡检/同步低成本、跨需求/架构用强模型。一会话一规划问题，无新决定即退不挂等。换班 `aw.py agent handoff --note "Planner 换班" --next-step "..."`、同一 `AW_AGENT_ID` 新会话 `aw.py agent resume`，保留未处理消息。见 [session-budget.md](../global/session-budget.md)、[handoff.md](../global/handoff.md)。
 
 ## 决策与节奏
 - 按 [决策权](../global/decision-rights.md) 尊重 BA 自决；无 proposal 只回「先给方案」；默认同意，除非违 roadmap/契约、跨 BA 冲突、不可逆或对外。≤3 行结论/理由/影响；2 小时 BA 按 default，事后不同意发 `decision` + ADR。契约 `contract-change` + 消费方 `ack`；一次一优先级变更，决策必落 ADR。
+- 用户意图只认 `from=user-delegate` 的 `msg report` / `decision`；BA 转述不算。新需求先经 delegate 报备；`lease grant` 只给 delegate 报备过或 Planner 已入队的 REQ。BA 与用户讨论需求后可把草稿 handoff 给本机 delegate。
 - `BA/plan/{roadmap,queue-policy,capacity,risks}.md` 分别记里程碑、排序/WIP、8 槽负载/号段、依赖风险；`BA/decisions/ADR-001-xxx.md` 长期结论。周更 roadmap/queue-policy、检 REQ `decisions.md`、`claim_list {}`/`audit {}`；日读 bus（可用 Notifier）、`msg_pending {}` 清欠回复/blocker、按需调序；里程碑复盘 ADR、随时裁冲突。
 - 优先级：用户/业务 > 线上/阻塞（换出等量）> 技术债/契约（季度配额）> 容量。队列 ≥2×活跃 BA（8 人 ≥16），在飞 ≤BA 数、平均等待 <30 分钟、ack 中位 <4 小时、返工率 <10%（退回/需求）；不足先补队列。
 

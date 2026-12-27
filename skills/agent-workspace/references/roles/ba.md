@@ -4,7 +4,7 @@
 
 ## 启动与决策
 - 状态变更与协作走 [MCP](../global/mcp.md)，身份/session/PID、诊断、队列维护、Git 用 CLI。自行 `agent_register {"name":"pcA-ba-1","role":"ba"}`；solo `active`，team `pending` 至 `agent_activate`。存 `TOKEN`；调用携 `agent_id` + `token`，终端可继承 `AW_AGENT_ID`、`AW_AGENT_TOKEN`；重注册须本人或 Planner token。
-- 启动 `git pull --rebase origin demand`、`audit {}`（根 2 文件、平铺、合并未回收、过期 session、在做无 claim）；先修再接活。用户指派先 `msg report`（active Planner 优先，否则广播）。
+- 启动 `git pull --rebase origin demand`、`audit {}`（根 2 文件、平铺、合并未回收、过期 session、在做无 claim）；先修再接活。workspace 有 active Planner 时，BA 不代用户向 Planner 发指令：先与用户对齐需求，整理稿 `handoff` 给本机 [user-delegate](user-delegate.md)，由它发 `msg report`/`decision`；无 Planner 的 solo 与 single 仍由 BA `msg report`（active Planner 优先，否则广播）。
 - BA 按 [决策权](../global/decision-rights.md) 拍板需求细节、记 `decisions.md`，Planner 周检。升级范围/优先级、跨 BA 契约、不可逆、文档矛盾：先查 `plan/roadmap.md`、`plan/queue-policy.md`、`decisions/`；bus `type: question` 带 proposal + default，2 小时无回应按 default。不偷改 `demand.md`，不写 `plan/`（solo 例外）。
 
 ## 草稿 → 已就绪

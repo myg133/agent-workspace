@@ -1038,26 +1038,66 @@ def bind_identity(root: Path, key: str, name: str, force: bool = False) -> tuple
         save_bindings(root, bindings)
         return True, old
 
-def _assert_bus_writer(root: Path, ident: dict) -> None:
-    """bus 只允许 BA / Planner 写入；子 agent 必须回到自己的 BA。"""
-    role = (os.environ.get("AW_ROLE") or ident.get("role") or "ba").strip().lower()
-    if role not in ("ba", "planner"):
-        raise GitError(
-            "bus 只允许 BA / Planner 使用；子 agent 请与你的 BA 交互，不要直接发消息。"
-        )
+BUS_WRITER_ROLES = ("ba", "planner", "user-delegate")
+
+def _bus_role(root: Path, ident: dict) -> str:
+    """名册角色优先：AW_ROLE 只能降级（如子 Agent=dev），不能把 BA 提成 delegate。"""
     roster = load_roster(root)
-    if roster:
-        entry = next((a for a in roster if a["id"] == ident["agent_id"]), None)
-        if entry and entry.get("status", "active") != "active":
+    entry = next((a for a in roster if a.get("id") == ident.get("agent_id")), None)
+    env_role = (os.environ.get("AW_ROLE") or ident.get("role") or "").strip().lower()
+    if entry:
+        stored = (entry.get("role") or "ba").strip().lower()
+        if env_role and env_role != stored and env_role not in BUS_WRITER_ROLES:
+            return env_role
+        return stored
+    return env_role or "ba"
+
+def _active_planner_ids(root: Path) -> list[str]:
+    active = active_agents(root)
+    return [str(a.get("id")) for a in load_roster(root)
+            if str(a.get("role") or "") == "planner" and str(a.get("id")) in active]
+
+def _assert_bus_writer(root: Path, ident: dict) -> None:
+    """bus 只允许 BA / Planner / user-delegate 写入；子 agent 必须回到自己的 BA。"""
+    roster = load_roster(root)
+    entry = next((a for a in roster if a["id"] == ident["agent_id"]), None)
+    if entry:
+        if entry.get("status", "active") != "active":
             raise GitError(
                 "agent %s 尚未激活（%s）；请让 Planner 执行 agent_activate。"
                 % (ident["agent_id"], entry.get("status"))
             )
-        if entry and (entry.get("role") or "ba").strip().lower() not in ("ba", "planner"):
+        if (entry.get("role") or "ba").strip().lower() not in BUS_WRITER_ROLES:
             raise GitError(
                 "已注册角色 %s 不能使用 bus；子 agent 请与你的 BA 交互。"
                 % entry.get("role")
             )
+    role = _bus_role(root, ident)
+    if role not in BUS_WRITER_ROLES:
+        raise GitError(
+            "bus 只允许 BA / Planner / user-delegate 使用；子 agent 请与你的 BA 交互，不要直接发消息。"
+        )
+
+def _assert_user_authority(root: Path, ident: dict, *, report: bool = False,
+                           msg_type: str = "") -> None:
+    """团队模式下用户意图只由已注册 active 的 user-delegate 发出；BA 只做 worker 沟通。"""
+    if not _active_planner_ids(root) or not (report or msg_type == "decision"):
+        return
+    roster = load_roster(root)
+    entry = next((a for a in roster if a.get("id") == ident.get("agent_id")), None)
+    if not entry or entry.get("status", "active") != "active":
+        raise GitError("TEAM_AUTHORITY 需要已注册且 active 的 agent 才能发送 report / decision。")
+    role = (entry.get("role") or "").strip().lower()
+    if report and role != "user-delegate":
+        raise GitError(
+            "TEAM_AUTHORITY 用户任务报备只接受 user-delegate；"
+            "BA 请先与用户讨论需求，再 handoff 给本机 user-delegate 发送 report。"
+        )
+    if msg_type == "decision" and role not in ("planner", "user-delegate"):
+        raise GitError(
+            "TEAM_AUTHORITY decision 只能由 Planner 或 user-delegate 发送；"
+            "BA 请用 question 附 proposal。"
+        )
 
 def resolve_identity(root: Path, role: str = "ba", rebind: bool = False) -> dict:
     aw_init(root)
@@ -1352,6 +1392,9 @@ def cmd_claim(args) -> int:
                          c.get("claimed_at", "-")[11:19]])
         _table(["REQ", "agent", "state", "lease", "worktree", "claimed"], rows)
         return 0
+
+    if action in ("next", "take", "adopt") and _bus_role(root, ident) == "user-delegate":
+        raise GitError("USER_DELEGATE_NO_CLAIM 用户代理只负责代表用户沟通，不认领需求；请由 BA 认领。")
 
     if action in ("next", "take"):
         blocked = _gate_pending(root, ident, getattr(args, "ignore_pending", False))
@@ -2301,7 +2344,13 @@ def cmd_agent(args) -> int:
                 # 团队模式（有带令牌的 Planner）下，自注册先 pending，由 Planner 激活
                 entry["status"] = ("active" if (not planners_with_token or is_planner)
                                    else "pending")
-            entry["role"] = args.role or entry.get("role", "ba")
+            old_role = (entry.get("role") or "ba").strip().lower()
+            new_role = (args.role or old_role or "ba").strip().lower()
+            if (existing is not None and args.role and new_role != old_role
+                    and planners_with_token and not is_planner):
+                print("REGISTER_DENIED 修改已注册角色需要 Planner 令牌", file=sys.stderr)
+                return 3
+            entry["role"] = new_role
             entry["host"] = args.host or entry.get("host", socket.gethostname())
             entry["updated_at"] = _now()
             token = (args.token or "").strip()
@@ -3786,13 +3835,9 @@ def cmd_msg(args) -> int:
     ident = resolve_identity(root)
 
     if action == "report":
-        roster = load_roster(root)
-        active = active_agents(root)
-        planners = [
-            str(a.get("id"))
-            for a in roster
-            if str(a.get("role") or "") == "planner" and str(a.get("id")) in active
-        ]
+        planners = _active_planner_ids(root)
+        if planners:
+            _assert_user_authority(root, ident, report=True)
         args.to = ",".join(planners) if planners else "all"
         args.type = args.type or "fyi"
         action = "send"
@@ -3806,6 +3851,7 @@ def cmd_msg(args) -> int:
         msg_type = args.type or "fyi"
         if msg_type not in MSG_TYPES:
             raise GitError("type 必须是: %s" % ", ".join(MSG_TYPES))
+        _assert_user_authority(root, ident, msg_type=msg_type)
         body = (args.body or "").strip()
         if not body:
             raise GitError("--body 不能为空")
@@ -4048,14 +4094,19 @@ def cmd_msg(args) -> int:
             ok = args.ok or not args.reject
             status, body = ("ok", "同意") if ok else ("no", "不同意")
             body = args.note or body
+            reply_type = "contract-ack"
         else:
             body = (args.body or args.note or "").strip()
             if not body:
                 raise GitError("--body 不能为空（回复内容）")
+            reply_type = args.type or "fyi"
+            if reply_type not in MSG_TYPES:
+                raise GitError("type 必须是: %s" % ", ".join(MSG_TYPES))
+            _assert_user_authority(root, ident, msg_type=reply_type)
         mid = target.get("id")
         meta = {"id": _msg_id(), "from": ident["agent_id"], "to": [target.get("from", "")],
                 "cc": target.get("cc") or [], "at": _now_utc(),
-                "type": "contract-ack" if action == "ack" else args.type or "fyi", "body": body, "re": mid}
+                "type": reply_type, "body": body, "re": mid}
         if action == "ack":
             meta.update(result=status, contract=target.get("contract", ""), version=target.get("version", ""),
                         subject="ack %s" % mid, thread=target.get("thread") or mid)

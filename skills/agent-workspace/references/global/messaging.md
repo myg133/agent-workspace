@@ -4,9 +4,9 @@
 
 ## 权限与报备
 
-仅 BA/Planner 可 send/ack/flush，角色按 `AW_ROLE` → roster role → 默认 ba；Dev/QA/Deploy/Explore 无写权，由父 BA 对外；Notifier 只读 `msg inbox --json --no-advance` 给 BA 摘要，不回复/ack。子 Agent 默认无消息权：spawn 设 `AW_SUBAGENT=1`、`AW_NO_MSG=1`、`AW_ROLE=dev`（或 qa/explore）、`AW_SESSION_ID=<子会话 id>`，CLI msg/watch/claim/agent 拒 `SUBAGENT_NO_*`；任务卡给消息 id 且 spawn 带 `AW_MSG_READ=1` 时可只读 `msg inbox/list/show/pending`（强制不推进已读，写操作仍拒）。OMP task 共进程时识别 `PI_SESSION_FILE` 位于 `*.jsonl/` 子目录（`<sessions>/<project>/<ts>_<主会话>.jsonl/<Name>.jsonl`），不写 session/map。daemon 的 MCP 看不到调用会话，仍靠协议禁子 Agent 用 msg；`AW_FROM_MCP=1` 禁写 map。aw-wake 仅接 `data.agent == AW_AGENT_ID`，按 role/map 过滤；只允许 map 中的 authoritative `session_id` 对应当前 AW_SESSION_ID/PI_SESSION_ID steer。
+仅 BA/Planner/user-delegate 可 send/ack/flush；已注册以 roster role 为准（未注册看 `AW_ROLE`，`AW_ROLE` 只能降级如子 Agent=dev，不能把 BA 提权）；Dev/QA/Deploy/Explore 无写权，由父 BA 对外；Notifier 只读 `msg inbox --json --no-advance` 给 BA 摘要，不回复/ack。子 Agent 默认无消息权：spawn 设 `AW_SUBAGENT=1`、`AW_NO_MSG=1`、`AW_ROLE=dev`（或 qa/explore）、`AW_SESSION_ID=<子会话 id>`，CLI msg/watch/claim/agent 拒 `SUBAGENT_NO_*`；任务卡给消息 id 且 spawn 带 `AW_MSG_READ=1` 时可只读 `msg inbox/list/show/pending`（强制不推进已读，写操作仍拒）。OMP task 共进程时识别 `PI_SESSION_FILE` 位于 `*.jsonl/` 子目录（`<sessions>/<project>/<ts>_<主会话>.jsonl/<Name>.jsonl`），不写 session/map。daemon 的 MCP 看不到调用会话，仍靠协议禁子 Agent 用 msg；`AW_FROM_MCP=1` 禁写 map。aw-wake 仅接 `data.agent == AW_AGENT_ID`，按 role/map 过滤；只允许 map 中的 authoritative `session_id` 对应当前 AW_SESSION_ID/PI_SESSION_ID steer。
 
-BA 接用户直接任务必须先 `aw.py msg report --subject "用户新任务：REQ-001" --body "来源：用户直接指派；目标：...；优先级：...；预期：..."`，有 active Planner 只发 Planner，否则全 active；默认 fyi/none。是纪律非工具门禁，不代替 [租约](leases.md)，实现仍派 Dev。
+workspace 有 active Planner 时，只有 [user-delegate](../roles/user-delegate.md) 可发用户授权类消息：`msg report`（新任务）与 `type: decision`（拍板）；BA 调用被工具拒绝（`TEAM_AUTHORITY`）。用户可先与本机 BA 讨论需求，BA 整理后 `handoff` 给 delegate，由 delegate 发 active Planner。BA 仍可发 question/blocker/fyi/handoff/contract-*；Planner 只认 `from=user-delegate` 的 report/decision，不看正文转述。`report` 默认 fyi/none，不代替 [租约](leases.md)，实现仍派 Dev。无 Planner 的 solo 仍由 BA `msg report` 广播；single 不变。
 
 ## 格式与寻址
 

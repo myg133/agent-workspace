@@ -117,7 +117,7 @@ _tool("msg_send", "Send via inbox, bus, optional MQTT",
       tail="--to :to --body :body", options="type +cc +subject +ref +contract +version +deadline +thread +priority +reply_by expect ?force",
      to=dict(STR, description="Comma-separated agent_id / all / role:ba"), type=MESSAGE_TYPE,
      force=dict(BOOL, description="Skip recipient registration check"))
-_tool("msg_report", "Report to active Planner or broadcast", "!body subject type ref", tail="--body :body", type=MESSAGE_TYPE)
+_tool("msg_report", "Report user intent (team: user-delegate only) or broadcast", "!body subject type ref", tail="--body :body", type=MESSAGE_TYPE)
 _tool("msg_inbox", "Read unread messages", "?all #limit ?full ?no_advance ?json", options="?all ?full ?no_advance ?json +limit")
 _tool("msg_wait", "Wait up to 120s without consuming",
      "#timeout #interval thread contract type sender ?consume ?json",

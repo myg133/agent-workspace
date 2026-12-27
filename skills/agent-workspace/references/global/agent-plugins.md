@@ -4,7 +4,7 @@
 
 ## 2. omp / pi
 
-workspace/single 都只装 `agents/omp/aw-wake.ts`，workspace 配 MCP aw；双源 `notifications/message` 和 `.aw/wake/<agent>.json` 按 id 只 steer 一次。移走旧 `aw-bus.ts` / `aw-single-wake.ts`。只有主会话接管：`session_start` 用 `ctx.agent.kind === "sub"` 跳过，防子会话消费共享 seen 导致 `agent.continue skipped … reason="session-unavailable"`。子 task 同进程不靠 env；CLI 用 PI_SESSION_FILE 的 .jsonl 子目录。AW_SUBAGENT=1 / AW_NO_MSG=1、非 ba/planner、session map 不符禁用；single 另验本机 owner pid。
+workspace/single 都只装 `agents/omp/aw-wake.ts`，workspace 配 MCP aw；双源 `notifications/message` 和 `.aw/wake/<agent>.json` 按 id 只 steer 一次。移走旧 `aw-bus.ts` / `aw-single-wake.ts`。只有主会话接管：`session_start` 用 `ctx.agent.kind === "sub"` 跳过，防子会话消费共享 seen 导致 `agent.continue skipped … reason="session-unavailable"`。子 task 同进程不靠 env；CLI 用 PI_SESSION_FILE 的 .jsonl 子目录。AW_SUBAGENT=1 / AW_NO_MSG=1、非 ba/planner/user-delegate、session map 不符禁用；single 另验本机 owner pid。
 
 ~~~powershell
 New-Item -ItemType Directory "$env:USERPROFILE\.omp\agent\extensions" -Force

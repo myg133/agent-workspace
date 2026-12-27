@@ -1,9 +1,9 @@
 ---
 name: agent-workspace
-description: 多 Agent（multi-agent）协作工作区（workspace/single），用于初始化/迁移、并行需求、分支污染排查、Git worktree/回收、claim/WIP=1、queue、handoff/resume、REQ/状态与缺陷、发布/回滚、MCP/bus/MQTT/wake；按 Planner/BA/Guide/Dev/QA/Deploy/Explore/Notifier 分工。single 适合不改代码布局、独立 docs 仓库 + 本地 .aw。普通单 Agent 编码、一次性脚本、纯 review 不用；已有 BA/Planner 身份或 claim/worktree 时仍用。
+description: 多 Agent（multi-agent）协作工作区（workspace/single），用于初始化/迁移、并行需求、分支污染排查、Git worktree/回收、claim/WIP=1、queue、handoff/resume、REQ/状态与缺陷、发布/回滚、MCP/bus/MQTT/wake；按 Planner/BA/user-delegate/Guide/Dev/QA/Deploy/Explore/Notifier 分工。single 适合不改代码布局、独立 docs 仓库 + 本地 .aw。普通单 Agent 编码、一次性脚本、纯 review 不用；已有 BA/Planner 身份或 claim/worktree 时仍用。
 metadata:
   short-description: 多 Agent 协作工作区（workspace/single）
-  version: 2.14.0
+  version: 2.15.0
 ---
 
 # Agent Workspace
@@ -13,7 +13,7 @@ metadata:
 ## 共享硬规则
 
 - 一个 REQ 一个 worktree，合并/关闭即回收；WIP=1，BA 本人先 claim 后派单，BA 独写状态，契约只由 owner 批。远端代码 push/MR/合并/删除归 Planner；BA/Dev/QA 交本地提交、分支及 HEAD。CI 绿必须含全部 bridge 子流水线。
-- BA 收用户任务先 `msg report` 给 active Planner，否则广播；团队跨机另需 BA `lease request` → Planner `lease grant` → BA `claim next/take/adopt --lease`，本机锁不能替代租约。
+- workspace 有 active Planner 时，用户意图只由本机 [user-delegate](references/roles/user-delegate.md) 向 Planner 发 `msg report` / `decision`；BA 先与用户讨论、把整理稿 handoff 给 delegate，不能代用户下指令（BA 的 report/decision 被工具拒绝）。solo（无 Planner）与 single 仍由 BA `msg report` 广播。团队跨机另需 BA `lease request` → Planner `lease grant` → BA `claim next/take/adopt --lease`，本机锁不能替代租约。
 - BA 只做业务/文档探索和任务预检，不实现/测试/部署（哪怕单文件或十轮内），分别派 Dev/QA/Deploy；Planner 只做索引/派发/拍板，较重调查派 Explore（子 Agent spawn 带 `AW_MSG_READ=1` 只读看消息）；Explore/Dev 独占代码探索。fresh 子 Agent 只按任务卡校验 evidence/HEAD/入口/测试命令，首次 compaction 即停。子 Agent 不接 inbox、不 watch/claim/写 bus，结果交父会话。
 - 仅写项目根/当前 worktree，临时 `.aw/tmp/`、导出 `.aw/exports/<REQ>/`；禁盘根、`%TEMP%`、Desktop、Downloads、`..` 逃逸。换班 handoff → 停旧进程 → 同 `AW_AGENT_ID` resume。
 - 默认无实现注释、TODO/FIXME、注释掉的代码/交班留言；原生 Lint：ESLint/Ruff/golangci-lint/clippy+fmt；Rust 构建用 sccache + cargo-sweep；不得放宽规则。QA 维护台账（workspace `BA/bugs/`，single `<docs_root>/bugs/`），BA 提交；未关闭 P0/P1 阻塞合并/发布。
@@ -21,7 +21,7 @@ metadata:
 
 ## 读什么
 
-- 角色：workspace 主 [Planner](references/roles/planner.md)、[BA](references/roles/ba.md)、[Guide](references/roles/guide.md)；子先读 [子 Agent 契约](references/roles/subagent-contract.md)，再读 [Dev](references/roles/dev.md)、[QA](references/roles/qa.md)、[Deploy](references/roles/deploy.md)、[Explore](references/roles/explore.md)、[Notifier](references/roles/notifier.md)。single 仅 Planner（可选）/BA/Dev/QA，通用契约不变，[角色差异](references/single/roles/ba.md)和命令差异在 `references/single/`。
+- 角色：workspace 主 [Planner](references/roles/planner.md)、[BA](references/roles/ba.md)、[user-delegate](references/roles/user-delegate.md)、[Guide](references/roles/guide.md)；子先读 [子 Agent 契约](references/roles/subagent-contract.md)，再读 [Dev](references/roles/dev.md)、[QA](references/roles/qa.md)、[Deploy](references/roles/deploy.md)、[Explore](references/roles/explore.md)、[Notifier](references/roles/notifier.md)。single 仅 Planner（可选）/BA/Dev/QA，通用契约不变，[角色差异](references/single/roles/ba.md)和命令差异在 `references/single/`。
 - workspace 首次接入读 [init / migrate](references/init/)（[onboarding](references/init/onboarding.md)）；日常 [布局与分支](references/global/layout.md)、[路径](references/global/paths.md)、[状态机](references/global/state-machine.md)、[并发](references/global/concurrency.md)、[跨机租约](references/global/leases.md)、[身份](references/global/identity.md)。命令：`aw.py init my-project --name "My Project" --remote <url>`、`aw.py claim next`、`aw.py claim adopt REQ-001 --branch feature/REQ-001`、`aw.py path check .aw/tmp/x.txt`。
 - single：[布局](references/single/layout.md)、[工作流](references/single/workflow.md)（各角色均读）、[setup](references/single/setup.md)、[profile](references/single/single-profile.md)、[MQTT + bus](references/single/mqtt-bus-protocol.md)、[OMP](references/single/omp.md)、[DSH](references/single/dsh.md)。命令：`aw.py init --root . --code-root <code-root> --docs-root <docs-root> --base-branch develop`，再 `aw.py whoami`；同样支持 claim next/adopt、path check 和 `aw.py msg report --subject "用户新任务" --body "..."`。
 - 通信：[Port/Adapter](references/comm/README.md)、[消息](references/global/messaging.md)、[通道](references/global/transport.md)、[MCP](references/global/mcp.md)、[watcher](references/global/trigger.md)、[唤醒插件](references/global/agent-plugins.md)。

@@ -76,14 +76,14 @@ export default function (pi: any) {
     note('disabled agent=' + (AGENT || '-') + ' sub=' + SUBAGENT + ' wakeDisable=' + WAKE_DISABLE)
     return
   }
-  const canReceive = !ROLE || ROLE === 'ba' || ROLE === 'planner'
+  const root = findRoot()
+  const single = isSingle(root)
+  const canReceive = !ROLE || ROLE === 'ba' || ROLE === 'planner' ||
+    (ROLE === 'user-delegate' && !single)
   if (!canReceive) {
     note('disabled role=' + ROLE + ' agent=' + AGENT)
     return
   }
-
-  const root = findRoot()
-  const single = isSingle(root)
   const wakePath = root ? join(root, '.aw', 'wake', AGENT + '.json') : ''
   const seenPath = root ? join(root, '.aw', 'omp-wake-seen', AGENT + '.json') : ''
   const sessionPath = root ? join(root, '.aw', 'sessions', AGENT + '.json') : ''

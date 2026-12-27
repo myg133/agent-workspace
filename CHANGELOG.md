@@ -2,6 +2,16 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。
 
+## [2.15.0] - 2026-12-27
+
+### 新增：user-delegate 用户代理角色
+
+- 新增 workspace 主 Agent 角色 `user-delegate`（`references/roles/user-delegate.md`）：代表本机用户向 Planner 发 `msg report` / `decision`，可收发/回复消息；不 claim、不 lease、不实现/测试/部署。
+- 团队模式（workspace 有 active Planner）下，`msg report` 与 `type: decision` 仅允许 `user-delegate` 发送（`decision` 也允许 Planner）；BA 调用返回 `TEAM_AUTHORITY`，仍可发 question/blocker/fyi/handoff/contract-*。BA 可与用户讨论需求后 handoff 给本机 delegate；Planner 只认 `from=user-delegate` 的用户意图，租约只给 delegate 报备或 Planner 已入队的 REQ。
+- 已注册角色以 roster 为准，`AW_ROLE` 只能降级（如子 Agent=dev）不能提权；团队下已注册角色变更需 Planner 令牌；`user-delegate` 不能 claim（`USER_DELEGATE_NO_CLAIM`）。
+- 兼容：workspace 无 active Planner 的 solo 与 single 模式保持旧行为（BA 仍 `msg report` 广播 / 发 decision）；消息协议、bus、MQTT、租约格式不变。OMP 唤醒允许 `user-delegate`。
+- 同步 BA/Planner/User Delegate 角色、messaging/identity/mcp/leases/decision-rights/agent-plugins、SKILL.md 与 README；新增团队授权与兼容性测试。
+
 ## [2.14.0] - 2026-12-24
 
 ### 新增：Planner 只做编排，调查派子 Agent

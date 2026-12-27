@@ -383,18 +383,59 @@ class WorkspaceCase(unittest.TestCase):
         ok = run(["msg", "send", "--to", "all", "--body", "x"], self.repo, agent="ba-1")
         self.assertEqual(ok.returncode, 0, ok.stderr)
 
-    def test_msg_report_prefers_active_planner(self):
+    def test_team_user_authority_only_from_delegate(self):
         boot = run(["agent", "bootstrap", "planner-1"], self.repo / "BA", agent=None)
         token = re.search(r"TOKEN planner-1 ([0-9a-f]+)", boot.stdout).group(1)
         run(["agent", "register", "ba-1", "--role", "ba"], self.repo / "BA", agent=None)
-        act = run(["agent", "activate", "ba-1", "--agent-token", token],
-                  self.repo / "BA", agent=None)
-        self.assertEqual(act.returncode, 0, act.stderr)
-        out = run(["msg", "report", "--subject", "new task",
-                   "--body", "REQ-001"], self.repo, agent="ba-1")
-        self.assertEqual(out.returncode, 0, out.stderr)
+        run(["agent", "register", "ud-1", "--role", "user-delegate"],
+            self.repo / "BA", agent=None)
+        for name in ("ba-1", "ud-1"):
+            act = run(["agent", "activate", name, "--agent-token", token],
+                      self.repo / "BA", agent=None)
+            self.assertEqual(act.returncode, 0, act.stderr)
+        bad = run(["msg", "report", "--subject", "new task", "--body", "REQ-001"],
+                  self.repo, agent="ba-1")
+        self.assertEqual(bad.returncode, 1)
+        self.assertIn("TEAM_AUTHORITY", bad.stderr)
+        spoof = run(["msg", "report", "--subject", "new task", "--body", "REQ-001"],
+                    self.repo, agent="ba-1", extra_env={"AW_ROLE": "user-delegate"})
+        self.assertEqual(spoof.returncode, 1)
+        self.assertIn("TEAM_AUTHORITY", spoof.stderr)
+        bad_dec = run(["msg", "send", "--to", "planner-1", "--type", "decision",
+                       "--body", "改优先级"], self.repo, agent="ba-1")
+        self.assertEqual(bad_dec.returncode, 1)
+        self.assertIn("TEAM_AUTHORITY", bad_dec.stderr)
+        ok_q = run(["msg", "send", "--to", "planner-1", "--type", "question",
+                    "--body", "这个接口要不要拆"], self.repo, agent="ba-1")
+        self.assertEqual(ok_q.returncode, 0, ok_q.stderr)
+        ok = run(["msg", "report", "--subject", "new task", "--body", "REQ-001"],
+                 self.repo, agent="ud-1")
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        dec = run(["msg", "send", "--to", "planner-1", "--type", "decision",
+                   "--body", "按 P1 排"], self.repo, agent="ud-1")
+        self.assertEqual(dec.returncode, 0, dec.stderr)
         planner_inbox = list((self.repo / ".aw" / "inbox" / "planner-1").glob("*.json"))
-        self.assertEqual(len(planner_inbox), 1)
+        self.assertEqual(len(planner_inbox), 3)
+        no_claim = run(["claim", "next"], self.repo, agent="ud-1")
+        self.assertEqual(no_claim.returncode, 1)
+        self.assertIn("USER_DELEGATE_NO_CLAIM", no_claim.stderr)
+
+    def test_report_solo_ba_unchanged(self):
+        run(["agent", "register", "ba-1", "--role", "ba"], self.repo / "BA", agent=None)
+        out = run(["msg", "report", "--subject", "new task", "--body", "REQ-001"],
+                  self.repo, agent="ba-1")
+        self.assertEqual(out.returncode, 0, out.stderr)
+
+    def test_register_cannot_change_role_without_planner_token(self):
+        boot = run(["agent", "bootstrap", "planner-1"], self.repo / "BA", agent=None)
+        self.assertEqual(boot.returncode, 0, boot.stderr)
+        reg = run(["agent", "register", "ba-1", "--role", "ba", "--issue-token"],
+                  self.repo / "BA", agent=None)
+        ba_token = re.search(r"TOKEN ba-1 ([0-9a-f]+)", reg.stdout).group(1)
+        denied = run(["agent", "register", "ba-1", "--role", "user-delegate",
+                      "--agent-token", ba_token], self.repo / "BA", agent=None)
+        self.assertEqual(denied.returncode, 3)
+        self.assertIn("REGISTER_DENIED", denied.stderr)
 
     def test_agent_register_issues_token(self):
         out = run(["agent", "register", "ba-1", "--issue-token"], self.repo / "BA", agent=None)

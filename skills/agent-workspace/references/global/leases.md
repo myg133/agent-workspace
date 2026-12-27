@@ -12,7 +12,7 @@ aw.py lease release REQ-001 [--force] [--note "..."]
 aw.py lease list [--all] [--json] [--no-fetch]
 aw.py lease show REQ-001 [--json] [--no-fetch]
 ~~~
-- request：BA 写 pending 幂等、发 active Planner `fyi`；grant：Planner 取 --to 或该 REQ 最早 pending（拒其他同 REQ pending），发 BA `decision`，确认唤醒（无 MQTT 靠 bus）。Planner 不代领 feature，停滞/到期先 show 再回收。
+- request：BA 写 pending 幂等、发 active Planner `fyi`；grant：Planner 取 --to 或该 REQ 最早 pending（拒其他同 REQ pending），发 BA `decision`，确认唤醒（无 MQTT 靠 bus）。只给 user-delegate 报备过或 Planner 已入队的 REQ 签发；BA 转述不算用户授权。Planner 不代领 feature，停滞/到期先 show 再回收。
 - renew：owner/Planner 到期前延长，默认 8h；release：owner/Planner，本地 active claim 先释放；`--force` 仅 Planner 回收/撤销。list/show 默认 fetch origin/demand；--no-fetch 读现有本地 remote ref。
 - 校验（`_team_requires_lease(root)`）：`claim next --lease <id>`、`claim take REQ-001 --lease <id>`、`claim adopt REQ-001 --lease <id>`。重新 fetch origin/demand，租约必须存在/active/未过期，agent 等当前 AW_AGENT_ID，req 与 branch 一致（默认 feature/<REQ>，adopt 必须一致），不准绕过。
 - 拒绝均 exit 3：缺参 `LEASE_REQUIRED`，fetch 失败 `LEASE_FETCH_FAILED`，无 id `LEASE_NOT_FOUND`，非 active/过期 `LEASE_INACTIVE`，不匹配 `LEASE_AGENT_MISMATCH` / `LEASE_REQ_MISMATCH` / `LEASE_BRANCH_MISMATCH`。
