@@ -1,0 +1,12 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "aw-wake",
+  "displayName": "Agent Workspace Wake",
+  "version": "0.2.0",
+  "description": "End-to-end Antigravity CLI integration for agent-workspace 2.13.0+: strict route validation, safe wake notifications, continuous Stop auto re-arm standby, PreToolUse subagent guardrails & session injection, MCP wrapper, and aw-agy launcher.",
+  "suggestedPrompts": [
+    "/aw-wake",
+    "Check aw-wake route and watcher status (--check / --status)",
+    "Disable aw-wake standby (--standby-off)"
+  ]
+}

@@ -52,7 +52,7 @@ def run_aw(argv, agent=None, token=None, timeout=180):
         env["AW_SESSION_ID"] = os.environ["AW_SESSION_ID"]
         env.setdefault("AW_SESSION_SOURCE", os.getenv("AW_SESSION_SOURCE") or "AW_SESSION_ID")
     else:
-        for key in ("PI_SESSION_ID", "DSH_SESSION_ID", "CLAUDE_SESSION_ID"):
+        for key in ("PI_SESSION_ID", "DSH_SESSION_ID", "CLAUDE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID"):
             if value := os.getenv(key, "").strip():
                 env.update(AW_SESSION_ID=value, AW_SESSION_SOURCE=key)
                 break

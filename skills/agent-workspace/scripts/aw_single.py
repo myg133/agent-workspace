@@ -143,7 +143,7 @@ def _identity(args):
     agent = (getattr(args, "agent", None) or os.getenv("AW_AGENT_ID") or "").strip()
     if not agent:
         raise ToolError("MISSING_AGENT_ID\n提供 --agent 或设置 AW_AGENT_ID", 2)
-    for key in ("AW_SESSION_ID", "PI_SESSION_ID", "DSH_SESSION_ID", "CLAUDE_SESSION_ID"):
+    for key in ("AW_SESSION_ID", "PI_SESSION_ID", "DSH_SESSION_ID", "CLAUDE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID"):
         sid = os.getenv(key, "").strip()
         if sid:
             return dict(agent_id=agent, session_id=sid, session_source=key)

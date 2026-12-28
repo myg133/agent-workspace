@@ -1,0 +1,30 @@
+{
+  "aw-wake": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python3 ./scripts/hook_session_start.py",
+        "timeout": 10
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./scripts/hook_pre_tool_use.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 ./scripts/hook_stop.py",
+        "timeout": 10
+      }
+    ]
+  }
+}

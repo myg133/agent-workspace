@@ -83,7 +83,11 @@ def win_no_window() -> dict:
 
 def subagent_session() -> bool:
     path = (os.environ.get("PI_SESSION_FILE") or "").strip()
-    return bool(path) and Path(path).parent.suffix == ".jsonl"
+    if bool(path) and Path(path).parent.suffix == ".jsonl":
+        return True
+    root_id = (os.environ.get("ANTIGRAVITY_ROOT_CONVERSATION_ID") or "").strip()
+    conv_id = (os.environ.get("ANTIGRAVITY_CONVERSATION_ID") or "").strip()
+    return bool(root_id and conv_id and root_id != conv_id)
 
 
 def is_subagent() -> bool:
