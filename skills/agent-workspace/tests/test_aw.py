@@ -1348,6 +1348,44 @@ class WorkspaceCase(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         count = git(["rev-list", "--count", "bus"], self.repo).stdout.strip()
         self.assertEqual(count, "1")
+        self.assertEqual(list(outbox.glob("*.md")), [])
+
+    def test_msg_flush_cleans_landed_keeps_pending(self):
+        run(["msg", "send", "--to", "ba-2", "--type", "fyi", "--body", "already"],
+            self.repo, agent="ba-1")
+        landed_text = git(["log", "-1", "bus", "--format=%B"], self.repo).stdout
+        outbox = self.repo / ".aw" / "outbox"
+        outbox.mkdir(parents=True, exist_ok=True)
+        (outbox / "a-stale.md").write_text(landed_text, encoding="utf-8")
+        pending_text = "\n".join([
+            "[msg] fyi pending -> ba-2", "", "---", "id: cafebabe",
+            "from: ba-2", "to: [ba-2]", "at: 2026-10-21T00:00:00Z", "type: fyi",
+            "---", "pending body",
+        ])
+        (outbox / "b-pending.md").write_text(pending_text, encoding="utf-8")
+        out = run(["msg", "flush"], self.repo, agent="ba-1")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        count = git(["rev-list", "--count", "bus"], self.repo).stdout.strip()
+        self.assertEqual(count, "2")
+        self.assertEqual(list(outbox.glob("*.md")), [])
+        listed = run(["msg", "list", "--all", "--full"], self.repo, agent="ba-1")
+        self.assertIn("already", listed.stdout)
+        self.assertIn("pending body", listed.stdout)
+        self.assertEqual(listed.stdout.count("already"), 1)
+
+    def test_bus_cache_cursor_reused_without_rebuild(self):
+        run(["msg", "send", "--to", "ba-2", "--type", "fyi", "--body", "cache"],
+            self.repo, agent="ba-1")
+        listed = run(["msg", "list", "--all", "--full"], self.repo, agent="ba-1")
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        cache = self.repo / ".aw" / "bus-cache" / "messages.ndjson"
+        self.assertTrue(cache.exists())
+        cache.write_text(cache.read_text(encoding="utf-8") + "BROKEN_SENTINEL\n",
+                         encoding="utf-8")
+        again = run(["msg", "list", "--all", "--full"], self.repo, agent="ba-1")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertIn("cache", again.stdout)
+        self.assertIn("BROKEN_SENTINEL", cache.read_text(encoding="utf-8"))
 
     def test_hook_install(self):
         out = run(["hook", "install"], self.repo, agent=None)

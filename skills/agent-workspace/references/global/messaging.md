@@ -56,7 +56,7 @@ aw.py msg lint --rev <sha>
 
 ## 投递、读取与故障
 
-先本地 inbox，push 前落 `.aw/outbox/`，成功才删；失败 `QUEUED`，下次 send/inbox 重试（修 remote/网络后 msg flush）。push 竞态 fetch 最新 tip 后重放 outbox，最多 4 次，远端只增不改。读取先 `ls-remote` 探针同 tip 不 fetch，`.aw/bus-cache/` 按游标增量解析，commit 图顺序优先于 UTC。`git log bus` 空查 remote / `git fetch origin bus`；解析失败用 `msg list --all --full` 核 `---` 与必填；误删用 reflog 最后 commit + `git update-ref` 重建。
+先本地 inbox，push 前落 `.aw/outbox/`，成功才删；失败 `QUEUED`，下次 send/inbox 重试（修 remote/网络后 msg flush）。已落 bus 的 outbox 文件会被清理，不长期堆积。push 竞态 fetch 最新 tip 后重放 outbox，最多 4 次，远端只增不改。读取先 `ls-remote` 探针同 tip 不 fetch，`.aw/bus-cache/` 按游标增量解析并维护 `ids.txt` 索引，发送只核对索引而不是重扫全历史，commit 图顺序优先于 UTC。`msg show/ack/reply` 按 id 先查本地 inbox 和 bus 缓存，命中不 fetch、不扫全部 inbox。`git log bus` 空查 remote / `git fetch origin bus`；解析失败用 `msg list --all --full` 核 `---` 与必填；误删用 reflog 最后 commit + `git update-ref` 重建。
 
 未读=(bus∪inbox)-`.aw/msg-read/<agent_id>.json` 中的 id；bus 优先，本地未进 bus 追加到尾；不按时间（乱序不漏）。`--limit` 取最旧 N，标仅真正显示的；`--no-advance` 不消费；旧时间游标首跑迁移，不重推历史。同 agent_id 共享 inbox/已读，Notifier 必须只读。
 

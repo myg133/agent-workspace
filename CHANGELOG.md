@@ -2,6 +2,16 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。
 
+## [2.15.1] - 2026-12-28
+
+### 修复：消息发送慢与 outbox 残留
+
+- 修复 bus 缓存游标校验：`_commit_exists` 改用 `git cat-file -t`，避免在某些 Git for Windows 版本下 `^{commit}` 失败导致每次读取都重扫全部 bus 历史。
+- 新增 bus id 索引 `.aw/bus-cache/ids.txt`：发送时 `_undelivered` 只读 id 索引和游标之后的新提交，不再每次解析全量 bus 缓存（6,600+ 条 / 7MB）。
+- 修复 `.aw/outbox` 清理：已落 bus 的消息文件会被删除；失败/未发送文件保留，不再长期堆积。
+- `msg show/ack/reply` 按 id 先查本地 inbox 和 bus 缓存，命中即返回，不必默认 fetch 或扫全部 inbox。
+- 新增 outbox 清理、缓存游标复用测试。
+
 ## [2.15.0] - 2026-12-27
 
 ### 新增：user-delegate 用户代理角色

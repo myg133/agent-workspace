@@ -123,6 +123,20 @@ def write_text(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8", newline="\n")
 
+def _write_atomic_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name("%s.%d.%s.tmp" % (path.name, os.getpid(), secrets.token_hex(2)))
+    tmp.write_text(text, encoding="utf-8", newline="\n")
+    for attempt in range(20):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if os.name != "nt" or attempt == 19:
+                tmp.unlink(missing_ok=True)
+                raise
+            time.sleep(0.05 * (attempt + 1))
+
 def _clean_worktree(root: Path) -> None:
     """删除工作区内的所有内容（保留 .git）。调用前确保内容已在别的分支提交。"""
     for item in root.iterdir():
@@ -2744,10 +2758,37 @@ def _commit_message(root: Path, text: str, parent: str | None, at: str) -> str:
         raise GitError("commit-tree 失败: %s" % proc.stderr.strip())
     return proc.stdout.strip()
 
+def _known_bus_ids(root: Path) -> set[str]:
+    """返回当前 bus 上已知的消息 id；只解析缓存游标之后的新提交。"""
+    ids = _load_bus_ids(root)
+    msgs_file, cursor_file = _bus_cache_paths(root)
+    cursor = ""
+    if cursor_file.exists():
+        data = read_json(cursor_file, {})
+        if data.get("version") == BUS_CACHE_VERSION:
+            cursor = data.get("sha") or ""
+    if ids is None or not msgs_file.exists() or (cursor and not _commit_exists(root, cursor)):
+        return {str(m.get("id")) for m in load_bus_messages(root, fetch=False) if m.get("id")}
+    ref = _bus_ref(root)
+    if ref and ref != cursor:
+        rev_range = "%s..%s" % (cursor, ref) if cursor else ref
+        out = git("log", rev_range, "--format=%H%x1f%B%x1f", cwd=root, check=False).stdout
+        fresh, _ = _parse_bus_log(out)
+        ids = set(ids)
+        ids.update(str(m.get("id")) for m in fresh if m.get("id"))
+    return ids
+
 def _undelivered(root: Path, pending: list[Path]) -> list[Path]:
-    landed = {m.get("id") for m in load_bus_messages(root, fetch=False)}
-    return [path for path in pending
-            if (parse_message(path.read_text(encoding="utf-8")) or {}).get("id") not in landed]
+    landed = _known_bus_ids(root)
+    result = []
+    for path in pending:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if (parse_message(text) or {}).get("id") not in landed:
+            result.append(path)
+    return result
 
 def _replay_outbox(root: Path, pending: list[Path], local: bool = False) -> str:
     tip = _bus_tip(root)
@@ -2759,16 +2800,23 @@ def _replay_outbox(root: Path, pending: list[Path], local: bool = False) -> str:
             path.unlink(missing_ok=True)
     return tip
 
+def _cleanup_landed(outbox_paths: list[Path], pending: list[Path]) -> None:
+    keep = set(pending)
+    for path in outbox_paths:
+        if path not in keep:
+            path.unlink(missing_ok=True)
+
 def bus_flush(root: Path, quiet: bool = False) -> str:
     """把 outbox 里的消息按顺序重放到 bus 上并推送。返回 ok / queued / local。"""
     outbox = aw_path(root, "outbox")
     outbox.mkdir(parents=True, exist_ok=True)
-    pending = sorted(outbox.glob("*.md"))
-    if not pending:
+    all_paths = sorted(outbox.glob("*.md"))
+    if not all_paths:
         return "ok"
     ref = "refs/heads/%s" % BUS_BRANCH
     if not _has_remote(root):
-        pending = _undelivered(root, pending)
+        pending = _undelivered(root, all_paths)
+        _cleanup_landed(all_paths, pending)
         if not pending:
             return "ok"
         tip = _replay_outbox(root, pending, local=True)
@@ -2779,7 +2827,8 @@ def bus_flush(root: Path, quiet: bool = False) -> str:
     for attempt in range(4):
         try:
             _bus_fetch(root)
-            pending = _undelivered(root, pending)
+            pending = _undelivered(root, all_paths)
+            _cleanup_landed(all_paths, pending)
             if not pending:
                 return "ok"
             tip = _replay_outbox(root, pending)
@@ -2811,6 +2860,22 @@ def _bus_cache_paths(root: Path) -> tuple[Path, Path]:
     """本地解析缓存的两个文件：消息快照（ndjson）与已解析到的 commit 游标。"""
     base = aw_path(root, "bus-cache")
     return base / "messages.ndjson", base / "cursor.json"
+
+def _bus_ids_path(root: Path) -> Path:
+    return aw_path(root, "bus-cache", "ids.txt")
+
+def _save_bus_ids(root: Path, messages: list[dict]) -> None:
+    ids = sorted({str(m.get("id")) for m in messages if m.get("id")})
+    _write_atomic_text(_bus_ids_path(root), "\n".join(ids) + ("\n" if ids else ""))
+
+def _load_bus_ids(root: Path) -> set[str] | None:
+    path = _bus_ids_path(root)
+    if not path.exists():
+        return None
+    try:
+        return {line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()}
+    except OSError:
+        return None
 
 def _load_bus_cache(root: Path) -> tuple[list[dict], str]:
     """读取本地缓存，返回 (消息列表, 上次解析到的 sha)。
@@ -2858,8 +2923,8 @@ def _commit_exists(root: Path, sha: str) -> bool:
     """判断游标指向的 commit 是否仍存在（用于检测历史被改写）。"""
     if not sha:
         return False
-    return git("cat-file", "-e", "%s^{commit}" % sha,
-               cwd=root, check=False, timeout=10).returncode == 0
+    proc = git("cat-file", "-t", sha, cwd=root, check=False, timeout=10)
+    return proc.returncode == 0 and proc.stdout.strip() == "commit"
 
 def _bus_log_records(out: str):
     chunks = out.split("\x1f")
@@ -2920,6 +2985,8 @@ def load_bus_messages(root: Path, fetch: bool = True) -> list[dict]:
         messages = cached + fresh
     else:
         messages = cached
+    if fresh or _load_bus_ids(root) is None:
+        _save_bus_ids(root, messages)
 
     for idx, meta in enumerate(messages):
         meta["_seq"] = idx
@@ -3018,6 +3085,39 @@ def load_all_messages(root: Path, agent: str, fetch: bool = True) -> list[dict]:
     for idx, meta in enumerate(merged):
         meta["_seq"] = idx
     return merged
+
+def find_message_by_id(root: Path, agent: str, mid: str, fetch: bool = False) -> dict | None:
+    """按 id 查一条消息：先查本机 inbox 和 bus 缓存，命中就不扫全量或连远端。"""
+    mid = str(mid or "").strip()
+    if not mid:
+        return None
+    safe_agent = _safe_agent(agent)
+    if safe_agent and _safe_agent(mid):
+        local = read_json(aw_path(root, "inbox", safe_agent, "%s.json" % mid), None)
+        if isinstance(local, dict) and local.get("id") == mid:
+            return local
+    msgs_file, _ = _bus_cache_paths(root)
+    if msgs_file.exists():
+        needle = '"id": "%s"' % mid
+        try:
+            with msgs_file.open(encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    if needle not in line:
+                        continue
+                    try:
+                        meta = json.loads(line)
+                    except ValueError:
+                        continue
+                    if meta.get("id") == mid:
+                        return meta
+        except OSError:
+            pass
+    if fetch:
+        _bus_fetch(root)
+    for meta in load_bus_messages(root, fetch=False):
+        if meta.get("id") == mid:
+            return meta
+    return None
 
 # ---- 传输配置 / project 身份
 
@@ -4081,9 +4181,8 @@ def cmd_msg(args) -> int:
         if action != "show":
             _assert_bus_writer(root, ident)
         agent = ident["agent_id"]
-        messages = (load_all_messages(root, agent) if action == "ack"
-                    else load_all_messages(root, agent, fetch=not args.no_fetch))
-        target = next((m for m in messages if m.get("id") == args.id), None)
+        fetch = True if action == "ack" else not args.no_fetch
+        target = find_message_by_id(root, agent, args.id, fetch=fetch)
         if not target:
             print("NOT_FOUND %s" % args.id)
             return 3

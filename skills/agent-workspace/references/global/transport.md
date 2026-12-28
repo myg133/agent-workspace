@@ -1,6 +1,6 @@
 # 通道：本地 inbox + bus + MQTT
 
-Auto 发送：先写 `.aw/inbox/<agent>/<id>.json`（同机即时/离线可读）→ MQTT 实时 → outbox → 空提交 bus push。`refs/heads/bus` 是唯一审计事实/跨机兜底，不是 single 的 `messages/<id>.json` 文件树；按 id 去重，任一层先到可读。bus push 失败留 `.aw/outbox/` 返回 QUEUED，下次 send/inbox 重试；无 remote 写本地 bus，远端收件人报错。
+Auto 发送：先写 `.aw/inbox/<agent>/<id>.json`（同机即时/离线可读）→ MQTT 实时 → outbox → 空提交 bus push。`refs/heads/bus` 是唯一审计事实/跨机兜底，不是 single 的 `messages/<id>.json` 文件树；按 id 去重，任一层先到可读。bus push 失败留 `.aw/outbox/` 返回 QUEUED，下次 send/inbox 重试；已落 bus 的 outbox 文件自动清理。发送核对 `.aw/bus-cache/ids.txt` 索引与游标后新提交，不重扫全历史；无 remote 写本地 bus，远端收件人报错。
 
 ## 配置
 
