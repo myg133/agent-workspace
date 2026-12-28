@@ -698,6 +698,139 @@ class WorkspaceCase(unittest.TestCase):
         self.assertEqual(busy.returncode, 3)
         self.assertIn("AGENT_BUSY", busy.stdout)
 
+    def test_lease_grant_verifies_remote_and_prevents_duplicate(self):
+        self._team_with_remote()
+        run(["queue", "add", "REQ-001"], self.repo, agent="ba-1")
+        requested = run(["lease", "request", "REQ-001"], self.repo, agent="ba-1")
+        self.assertEqual(requested.returncode, 0, requested.stderr)
+        granted = run(["lease", "grant", "REQ-001"], self.repo, agent="planner-1")
+        self.assertEqual(granted.returncode, 0, granted.stderr)
+        lines = [line for line in granted.stdout.splitlines() if line.strip()]
+        self.assertEqual(len(lines), 1, granted.stdout)
+        match = re.fullmatch(
+            r"LEASED (L-\d{4}-[0-9a-f]{6}) REQ-001 -> ba-1 expires=\S+ fence=\d+",
+            lines[0])
+        self.assertIsNotNone(match, granted.stdout)
+        lease_id = match.group(1)
+        registry = json.loads(git(["show", "origin/demand:dispatch/lease-registry.json"],
+                                  self.repo).stdout)
+        active = [e for e in registry["leases"]
+                  if e.get("lease_id") == lease_id and e.get("state") == "active"]
+        self.assertEqual(len(active), 1)
+        self.assertEqual(
+            (active[0]["req"], active[0]["agent"], active[0]["branch"], active[0]["state"]),
+            ("REQ-001", "ba-1", "feature/REQ-001", "active"))
+        # Retry before release must fail and must not mint another lease/fence.
+        again = run(["lease", "grant", "REQ-001"], self.repo, agent="planner-1")
+        self.assertEqual(again.returncode, 3)
+        self.assertIn("LEASE_HELD", again.stdout)
+        self.assertNotIn("LEASED", again.stdout)
+        registry2 = json.loads(git(["show", "origin/demand:dispatch/lease-registry.json"],
+                                   self.repo).stdout)
+        self.assertEqual(registry2["next_fence"], registry["next_fence"])
+        self.assertEqual(len([e for e in registry2["leases"]
+                              if e.get("req") == "REQ-001" and e.get("state") == "active"]), 1)
+        run(["msg", "inbox"], self.repo, agent="ba-1")
+        claimed = run(["claim", "next", "--lease", lease_id], self.repo, agent="ba-1")
+        self.assertEqual(claimed.returncode, 0, claimed.stdout + claimed.stderr)
+
+    def test_lease_grant_failure_has_no_success_line(self):
+        self._team_with_remote()
+        failed = run(["lease", "grant", "REQ-002"], self.repo, agent="planner-1")
+        self.assertEqual(failed.returncode, 3)
+        self.assertIn("NO_LEASE_REQUEST", failed.stdout)
+        self.assertNotIn("LEASED", failed.stdout + failed.stderr)
+        registry = json.loads(git(["show", "origin/demand:dispatch/lease-registry.json"],
+                                  self.repo).stdout)
+        self.assertEqual([e for e in registry["leases"] if e.get("req") == "REQ-002"], [])
+
+    def test_lease_grant_validation_helpers_reject_empty_and_mismatch(self):
+        sys.path.insert(0, str(AW.parent))
+        import aw_mcp
+        import aw_workspace
+        valid = {
+            "lease_id": "L-0001-abcdef", "req": "REQ-001", "agent": "ba-1",
+            "branch": "feature/REQ-001", "state": "active", "fence": 1,
+            "expires_at": aw_workspace._lease_iso(3600),
+        }
+        self.assertEqual(aw_workspace._lease_grant_problem(valid, "REQ-001"), "")
+        for mutate in (
+            lambda x: x.update(lease_id=""),
+            lambda x: x.update(lease_id="L-bad"),
+            lambda x: x.update(req="REQ-002"),
+            lambda x: x.update(agent=""),
+            lambda x: x.update(branch=""),
+            lambda x: x.update(state="released"),
+            lambda x: x.update(fence=0),
+            lambda x: x.update(expires_at="2020-01-01T00:00:00Z"),
+        ):
+            bad = dict(valid)
+            mutate(bad)
+            self.assertNotEqual(aw_workspace._lease_grant_problem(bad, "REQ-001"), "", bad)
+        orig = aw_workspace._read_lease_registry
+        try:
+            aw_workspace._read_lease_registry = lambda root, fetch=True: {
+                "version": 1, "next_fence": 1, "leases": []}
+            self.assertIn("无 lease_id",
+                          aw_workspace._verify_remote_lease_grant(self.repo, valid, "REQ-001"))
+            mismatch = dict(valid, agent="ba-2")
+            aw_workspace._read_lease_registry = lambda root, fetch=True: {
+                "version": 1, "next_fence": 2, "leases": [mismatch]}
+            self.assertIn("不一致",
+                          aw_workspace._verify_remote_lease_grant(self.repo, valid, "REQ-001"))
+        finally:
+            aw_workspace._read_lease_registry = orig
+        future = aw_workspace._lease_iso(3600)
+        clean = ("LEASED L-0001-abcdef REQ-001 -> ba-1 expires=%s fence=1" % future)
+        self.assertEqual(aw_mcp._lease_grant_problem(clean, {"req": "REQ-001", "to": "ba-1"}), "")
+        for bad_stdout, args in (
+            ("", {"req": "REQ-001"}),
+            ("NO_LEASE_REQUEST 没有待批准的租约申请", {"req": "REQ-001"}),
+            ("警告：1 条 bus 消息无法解析\n" + clean, {"req": "REQ-001"}),
+            ("LEASED  REQ-001 -> ba-1 expires=x fence=1", {"req": "REQ-001"}),
+            ("LEASED L-0001-abcdef REQ-002 -> ba-1 expires=%s fence=1" % future,
+             {"req": "REQ-001"}),
+            ("LEASED L-0001-abcdef REQ-001 -> ba-2 expires=%s fence=1" % future,
+             {"req": "REQ-001", "to": "ba-1"}),
+            ("LEASED L-0001-abcdef REQ-001 -> ba-1 expires=N/A fence=1",
+             {"req": "REQ-001", "to": "ba-1"}),
+            ("LEASED L-0001-abcdef REQ-001 -> ba-1 expires=2000-01-01T00:00:00Z fence=1",
+             {"req": "REQ-001", "to": "ba-1"}),
+            ("LEASED L-0001-abcdef REQ-001 -> ba-1 expires=%s fence=0" % future,
+             {"req": "REQ-001", "to": "ba-1"}),
+        ):
+            self.assertNotEqual(aw_mcp._lease_grant_problem(bad_stdout, args), "", bad_stdout)
+
+    def test_mcp_lease_grant_rejects_synthetic_invalid_results(self):
+        sys.path.insert(0, str(AW.parent))
+        import aw_mcp
+        import aw_workspace
+        from subprocess import CompletedProcess
+        from unittest.mock import patch
+        future = aw_workspace._lease_iso(3600)
+        valid = "LEASED L-0001-abcdef REQ-001 -> ba-1 expires=%s fence=1" % future
+
+        def call(text):
+            with patch.object(aw_mcp, "run_aw", return_value=CompletedProcess([], 0, text, "")):
+                result = aw_mcp.call_tool("lease_grant", {
+                    "req": "REQ-001", "to": "ba-1", "agent_id": "planner-1",
+                    "repo": str(self.repo),
+                })
+            return result, json.loads(result["content"][0]["text"])
+
+        for bad in (
+            valid.replace("expires=%s" % future, "expires=N/A"),
+            valid.replace("expires=%s" % future, "expires=2000-01-01T00:00:00Z"),
+            valid.replace("fence=1", "fence=0"),
+        ):
+            result, payload = call(bad)
+            self.assertTrue(result["isError"], bad)
+            self.assertFalse(payload["ok"], bad)
+            self.assertIn("validation_error", payload, bad)
+        result, payload = call(valid)
+        self.assertFalse(result["isError"])
+        self.assertTrue(payload["ok"])
+
     def test_claim_wip_is_one(self):
         run(["queue", "add", "REQ-001"], self.repo)
         run(["queue", "add", "REQ-002"], self.repo)
@@ -1136,6 +1269,41 @@ class WorkspaceCase(unittest.TestCase):
         inbox_a = run(["msg", "inbox"], a, agent="pcA")
         self.assertIn("contract-ack", inbox_a.stdout)
 
+    def test_msg_ack_and_reply_preserve_original_ref(self):
+        a, b = self._make_pair()
+        sent = run(["msg", "send", "--to", "pcB", "--type", "contract-change",
+                    "--contract", "api", "--version", "2", "--thread", "thr-1",
+                    "--subject", "Review\r\nnext", "--ref", "BA/contracts/example.md",
+                    "--body", "v2"], a, agent="pcA")
+        self.assertEqual(sent.returncode, 0, sent.stderr)
+        mid = re.search(r"SENT(?:_LOCAL)? ([0-9a-f]+)", sent.stdout).group(1)
+        src = json.loads(run(["msg", "show", mid], a, agent="pcA").stdout)
+        self.assertEqual(src["ref"], "BA/contracts/example.md")
+        ack = run(["msg", "ack", mid, "--ok", "--note", "OK\nReviewed"], b, agent="pcB")
+        self.assertEqual(ack.returncode, 0, ack.stdout + ack.stderr)
+        ack_id = re.search(r"ACK ([0-9a-f]+) ->", ack.stdout).group(1)
+        ack_show = json.loads(run(["msg", "show", ack_id], a, agent="pcA").stdout)
+        self.assertEqual(ack_show["ref"], src["ref"])
+        self.assertEqual(ack_show["thread"], "thr-1")
+        self.assertEqual(ack_show["re"], mid)
+        self.assertEqual(ack_show["subject"], "ack " + mid)
+        self.assertEqual(ack_show["body"], "OK\nReviewed")
+
+        question = run(["msg", "send", "--to", "pcB", "--type", "question",
+                        "--subject", "Q\r\nnext", "--ref", "BA/demands/x/notes.md",
+                        "--thread", "thr-2", "--body", "q"], a, agent="pcA")
+        self.assertEqual(question.returncode, 0, question.stderr)
+        qid = re.search(r"SENT(?:_LOCAL)? ([0-9a-f]+)", question.stdout).group(1)
+        qsrc = json.loads(run(["msg", "show", qid], a, agent="pcA").stdout)
+        reply = run(["msg", "reply", qid, "--body", "r"], b, agent="pcB")
+        self.assertEqual(reply.returncode, 0, reply.stdout + reply.stderr)
+        reply_id = re.search(r"REPLIED ([0-9a-f]+) ->", reply.stdout).group(1)
+        reply_show = json.loads(run(["msg", "show", reply_id], a, agent="pcA").stdout)
+        self.assertEqual(reply_show["ref"], qsrc["ref"])
+        self.assertEqual(reply_show["thread"], "thr-2")
+        self.assertEqual(reply_show["re"], qid)
+        self.assertEqual(reply_show["subject"], "re: Q next")
+
     def test_inbox_json(self):
         run(["msg", "send", "--to", "all", "--body", "x"], self.repo, agent="ba-1")
         out = run(["msg", "inbox", "--json", "--no-advance"], self.repo, agent="ba-1")
@@ -1410,6 +1578,103 @@ class WorkspaceCase(unittest.TestCase):
         fyi = next(m for m in data["messages"] if m["type"] == "fyi")
         self.assertTrue(fyi["override"])
         self.assertEqual(fyi["expect_default"], "none")
+
+    def test_msg_subject_multiline_normalized_and_thread_preserved(self):
+        sent = run(["msg", "send", "--to", "ba-2", "--type", "question",
+                    "--subject", "第一行标题\r\n第二行标题", "--body", "第一行\n第二行"],
+                   self.repo, agent="ba-1")
+        self.assertEqual(sent.returncode, 0, sent.stderr)
+        mid = re.search(r"SENT(?:_LOCAL)? ([0-9a-f]+)", sent.stdout).group(1)
+        show = json.loads(run(["msg", "show", mid], self.repo, agent="ba-1").stdout)
+        self.assertEqual(show["subject"], "第一行标题 第二行标题")
+        self.assertEqual(show["body"], "第一行\n第二行")
+        raw = git(["log", "-1", "bus", "--format=%B"], self.repo).stdout
+        self.assertTrue(raw.startswith("[msg] question 第一行标题 第二行标题 -> ba-2"), raw[:120])
+        self.assertIn("subject: 第一行标题 第二行标题", raw)
+        doctor = run(["msg", "doctor"], self.repo, agent=None)
+        self.assertEqual(doctor.returncode, 0, doctor.stdout + doctor.stderr)
+        reply = run(["msg", "reply", mid, "--body", "收到"], self.repo, agent="ba-2")
+        self.assertEqual(reply.returncode, 0, reply.stderr)
+        reply_id = re.search(r"REPLIED ([0-9a-f]+) ->", reply.stdout).group(1)
+        reply_show = json.loads(run(["msg", "show", reply_id], self.repo, agent="ba-2").stdout)
+        self.assertEqual(reply_show["thread"], mid)
+        self.assertEqual(reply_show["subject"], "re: 第一行标题 第二行标题")
+        self.assertNotIn("\n", reply_show["subject"])
+
+    def test_msg_legacy_multiline_subject_recovered_without_rewrite(self):
+        run(["msg", "send", "--to", "ba-2", "--type", "fyi", "--body", "ok"],
+            self.repo, agent="ba-1")
+        tip = git(["rev-parse", "bus"], self.repo).stdout.strip()
+        legacy = (
+            "[msg] question 旧标题第一行\n"
+            "（警告：1 条 bus 消息无法解析） -> ba-2\n\n"
+            "---\nid: deadbeef\nfrom: ba-1\nto: [ba-2]\n"
+            "at: 2026-12-28T10:00:00Z\ntype: question\nexpect: reply\n---\n"
+            "历史正文\n第二行"
+        )
+        sha = git(["commit-tree", "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+                   "-p", tip, "-m", legacy], self.repo).stdout.strip()
+        git(["update-ref", "refs/heads/bus", sha], self.repo)
+        listed = run(["msg", "list", "--all", "--json"], self.repo, agent="ba-1")
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        payload = json.loads(listed.stdout)
+        message = next(m for m in payload["messages"] if m.get("id") == "deadbeef")
+        self.assertEqual(message["body"], "历史正文\n第二行")
+        self.assertIn("旧标题第一行", message["subject"])
+        self.assertNotIn("\n", message["subject"])
+        shown = run(["msg", "show", "deadbeef"], self.repo, agent="ba-1")
+        self.assertEqual(shown.returncode, 0, shown.stderr)
+        self.assertEqual(json.loads(shown.stdout)["body"], "历史正文\n第二行")
+        doctor = run(["msg", "doctor"], self.repo, agent=None)
+        self.assertEqual(doctor.returncode, 0, doctor.stdout + doctor.stderr)
+        reply = run(["msg", "reply", "deadbeef", "--body", "已读并回复"],
+                    self.repo, agent="ba-2")
+        self.assertEqual(reply.returncode, 0, reply.stderr)
+        reply_id = re.search(r"REPLIED ([0-9a-f]+) ->", reply.stdout).group(1)
+        reply_show = json.loads(run(["msg", "show", reply_id], self.repo, agent="ba-2").stdout)
+        self.assertEqual(reply_show["thread"], "deadbeef")
+        self.assertEqual(reply_show["body"], "已读并回复")
+        self.assertNotIn("\n", reply_show["subject"])
+        self.assertIn("re: ", reply_show["subject"])
+
+    def test_msg_json_stdout_clean_when_bus_warning_present(self):
+        run(["msg", "send", "--to", "ba-2", "--type", "fyi", "--body", "ok"],
+            self.repo, agent="ba-1")
+        tip = git(["rev-parse", "bus"], self.repo).stdout.strip()
+        bad = ("id: deadbeef\nfrom: x\nto: [y]\nat: 2026-10-29T00:00:00Z\n"
+               "type: status\n---\nbody")
+        sha = git(["commit-tree", "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+                   "-p", tip, "-m", bad], self.repo).stdout.strip()
+        git(["update-ref", "refs/heads/bus", sha], self.repo)
+        out = run(["msg", "list", "--all", "--json"], self.repo, agent="ba-1")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        data = json.loads(out.stdout)
+        self.assertIn("messages", data)
+        self.assertIn("无法解析", out.stderr)
+        self.assertNotIn("无法解析", out.stdout)
+
+    def test_mcp_lease_grant_requires_structured_success(self):
+        self._team_with_remote()
+        run(["queue", "add", "REQ-001"], self.repo, agent="ba-1")
+        requested = run(["lease", "request", "REQ-001"], self.repo, agent="ba-1")
+        self.assertEqual(requested.returncode, 0, requested.stderr)
+        proc = self._mcp(agent="planner-1")
+        try:
+            bad = self._mcp_tool(proc, "lease_grant", {"req": "REQ-999"})
+            self.assertTrue(bad["result"]["isError"])
+            payload = json.loads(bad["result"]["content"][0]["text"])
+            self.assertFalse(payload["ok"])
+            self.assertEqual(payload["exit_code"], 3)
+            self.assertNotIn("LEASED", payload["stdout"])
+            good = self._mcp_tool(proc, "lease_grant", {"req": "REQ-001"}, rid=11)
+            self.assertFalse(good["result"]["isError"])
+            payload = json.loads(good["result"]["content"][0]["text"])
+            self.assertTrue(payload["ok"])
+            self.assertEqual(payload["exit_code"], 0)
+            self.assertRegex(payload["stdout"],
+                             r"^LEASED L-\d{4}-[0-9a-f]{6} REQ-001 -> ba-1 ")
+        finally:
+            self._stop_mcp(proc)
 
     def test_msg_send_downgrade_warning(self):
         out = run(["msg", "send", "--to", "ba-2", "--type", "handoff",

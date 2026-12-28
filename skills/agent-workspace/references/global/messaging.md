@@ -10,7 +10,7 @@ workspace 有 active Planner 时，只有 [user-delegate](../roles/user-delegate
 
 ## 格式与寻址
 
-Bus 标题 `[msg] <type> <subject> -> <target>`（subject 可空，多收件人逗号分隔），空行后 `---` 包住逐行 `key: value` 头，末尾正文；本地和 MQTT 用 JSON。
+Bus 标题 `[msg] <type> <subject> -> <target>`（subject 可空、**必须单行**：send/reply/ack 会把 CR/LF 归一为空格；多收件人逗号分隔），空行后 `---` 包住逐行 `key: value` 头（含 `subject:` 结构化字段），末尾正文；本地和 MQTT 用 JSON。读取端会恢复历史消息中因标题换行/告警文本错位的结构化头（不改写历史），`subject` 始终按单行输出；告警/诊断只走 stderr，`--json` 的 stdout 保持纯 JSON。
 
 ~~~text
 [msg] contract-change user-api v3 -> pcB-ba-1
@@ -29,7 +29,7 @@ expect: ack
 ~~~
 
 字段：
-- 必填 `id`（8 位 hex，重试不变）、`from`（当前 AW_AGENT_ID）、`to`（数组）、`at`（RFC3339 UTC Z）、`type`、`body`（≤2000 字符，超限报长度），JSON 含 `subject`。`cc` 同 to；`contract`/`version` 对 contract-* 必填，与 `BA/contracts/INDEX.md` 对齐。可选 `ref`（仓库相对 `路径 @ sha`，不用分支作引用）、`deadline`（逾期未 ack 巡检提醒）、`thread`（话题 id）、`priority`、`reply_by`（自由文本），ack 用 `re`/`result`（原 id + ok/no）。契约正文放 BA/contracts/。
+- 必填 `id`（8 位 hex，重试不变）、`from`（当前 AW_AGENT_ID）、`to`（数组）、`at`（RFC3339 UTC Z）、`type`、`body`（≤2000 字符，超限报长度），JSON 含 `subject`；结构化头写 `subject:`（单行，历史兼容也可从 banner 恢复），拒绝含 CR/LF 的 subject。`cc` 同 to；`contract`/`version` 对 contract-* 必填，与 `BA/contracts/INDEX.md` 对齐。可选 `ref`（仓库相对 `路径 @ sha`，不用分支作引用）、`deadline`（逾期未 ack 巡检提醒）、`thread`（话题 id）、`priority`、`reply_by`（自由文本），ack 用 `re`/`result`（原 id + ok/no）。`reply`/`ack` 自动保留原消息 `ref`（`reply` 仅在原消息无 `ref` 时用 `--ref` 补），`msg show`/`list` 可见；thread 沿用原话题或原 id。契约正文放 BA/contracts/。
 - to/cc 含本人、`all` 或 `role:<角色>` 即命中；所有 BA 物理可读，to 不是 ACL。输出区分 `→ me` 与目标。具名须在 BA/plan/agents.json active，all/role:ba 须至少一匹配；拒绝列可用名，应急 `--force` 记日志，注册/审批见 [身份](identity.md)。
 - ref/body 禁本机绝对路径（如 `C:\proj`、`/Users/me`、`/home`、`\\server\share`）；`<repo-root>/` 前缀自动归一，代码可 `src/auth/login.ts:42`。仅正文 fenced code block 免路径校验，仍先删敏感路径。`feature-meta/manifest.json` 的 `demand_dir` 也用仓库相对路径。
 

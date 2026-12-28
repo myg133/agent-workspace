@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import datetime as _dt
 import hashlib
 import json
 import os
@@ -247,6 +248,44 @@ def _session_map_agent(session_id):
 def _content(text, error=True):
     return {"content": [{"type": "text", "text": text}], "isError": error}
 
+_LEASE_GRANT_LINE = re.compile(
+    r"^LEASED (L-\d{4}-[0-9a-f]{6}) (REQ-[A-Z0-9]+(?:-[A-Z0-9]+)*) -> (\S+) expires=(\S+) fence=(\d+)$")
+
+def _lease_grant_problem(stdout: str, args: dict) -> str:
+    """Require a single clean structured LEASED line (warnings must go to stderr)."""
+    lines = [line for line in (stdout or "").splitlines() if line.strip()]
+    if len(lines) != 1:
+        return "lease_grant stdout 不是单行结构化结果"
+    match = _LEASE_GRANT_LINE.fullmatch(lines[0].strip())
+    if not match:
+        return "lease_grant 缺少有效 LEASED/lease_id 结果"
+    expected_req = str((args or {}).get("req") or "").strip().upper()
+    if not expected_req:
+        return "lease_grant 缺少 REQ 参数"
+    if match.group(2) != expected_req:
+        return "lease_grant REQ 不匹配: %s != %s" % (match.group(2), expected_req)
+    expected_to = str((args or {}).get("to") or "").strip()
+    if not match.group(3).strip():
+        return "lease_grant 缺少签发对象 agent"
+    if expected_to and match.group(3) != expected_to:
+        return "lease_grant 目标不匹配: %s != %s" % (match.group(3), expected_to)
+    fence_raw = match.group(5)
+    try:
+        fence = int(fence_raw)
+    except (TypeError, ValueError):
+        fence = 0
+    if fence < 1:
+        return "lease_grant fence 无效（要求正整数）: %s" % fence_raw
+    expires_raw = match.group(4)
+    try:
+        expires = _dt.datetime.fromisoformat(expires_raw.replace("Z", "+00:00"))
+        expires_ts = expires.timestamp()
+    except (TypeError, ValueError, OverflowError, OSError):
+        return "lease_grant expires 无效: %s" % expires_raw
+    if expires_ts <= time.time():
+        return "lease_grant expires 已过期: %s" % expires_raw
+    return ""
+
 def call_tool(name, args):
     session = str(args.get("session") or "").strip()
     explicit = str(args.get("agent_id") or "").strip()
@@ -273,8 +312,15 @@ def call_tool(name, args):
         proc = run_aw([*prefix, *argv], agent=identity, token=token)
     except subprocess.TimeoutExpired:
         return _content(f"命令超时: {name}")
-    ok = proc.returncode in (0, 3, 4)
-    payload = dict(ok=ok, exit_code=proc.returncode, stdout=proc.stdout.strip(), stderr=proc.stderr.strip(), agent=identity)
+    ok = proc.returncode == 0
+    payload = dict(ok=ok, exit_code=proc.returncode, stdout=proc.stdout.strip(),
+                   stderr=proc.stderr.strip(), agent=identity)
+    if ok and name == "lease_grant":
+        problem = _lease_grant_problem(proc.stdout, args or {})
+        if problem:
+            ok = False
+            payload["ok"] = False
+            payload["validation_error"] = problem
     return _content(json.dumps(payload, ensure_ascii=False), not ok)
 
 def _write(obj):

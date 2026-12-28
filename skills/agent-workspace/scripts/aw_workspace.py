@@ -1704,6 +1704,53 @@ def _lease_ttl(value: int | None, fallback: int = LEASE_DEFAULT_TTL) -> int:
         raise GitError("租约 TTL 必须在 %d..%d 秒之间" % (LEASE_MIN_TTL, LEASE_MAX_TTL))
     return ttl
 
+_LEASE_ID_RE = re.compile(r"^L-\d{4}-[0-9a-f]{6}$")
+
+def _lease_grant_problem(lease, req: str) -> str:
+    """Validate the structured grant result before reporting success."""
+    if not isinstance(lease, dict):
+        return "签发结果不是对象"
+    lease_id = str(lease.get("lease_id") or "").strip()
+    if not _LEASE_ID_RE.fullmatch(lease_id):
+        return "lease_id 为空或格式无效: %r" % (lease.get("lease_id"),)
+    if str(lease.get("req") or "") != req:
+        return "REQ 不匹配: %r != %s" % (lease.get("req"), req)
+    if not str(lease.get("agent") or "").strip():
+        return "缺少签发对象 agent"
+    if not str(lease.get("branch") or "").strip():
+        return "缺少绑定 branch"
+    if lease.get("state") != "active":
+        return "租约状态不是 active: %r" % (lease.get("state"),)
+    try:
+        fence = int(lease.get("fence") or 0)
+    except (TypeError, ValueError):
+        fence = 0
+    if fence <= 0:
+        return "fence 无效: %r" % (lease.get("fence"),)
+    expires = _lease_ts(lease.get("expires_at"))
+    if expires is None or expires <= time.time():
+        return "expires_at 无效或已过期: %r" % (lease.get("expires_at"),)
+    return ""
+
+def _verify_remote_lease_grant(root: Path, lease: dict, req: str) -> str:
+    """Re-read origin/demand and require the exact active lease record."""
+    try:
+        data = _read_lease_registry(root, fetch=True)
+    except GitError as exc:
+        return "无法回读远端租约: %s" % exc
+    _lease_normalize(data)
+    remote = _lease_find(data, str(lease.get("lease_id") or ""))
+    if remote is None:
+        return "远端 demand 无 lease_id %s" % lease.get("lease_id")
+    for key in ("lease_id", "req", "agent", "branch", "state", "fence"):
+        if remote.get(key) != lease.get(key):
+            return "远端记录 %s 不一致: %r != %r" % (key, remote.get(key), lease.get(key))
+    if not _lease_is_active(remote):
+        return "远端租约不是 active 或已过期"
+    if remote.get("req") != req:
+        return "远端 REQ 不匹配"
+    return ""
+
 def _lease_branch(value: str, req: str) -> str:
     branch = (value or "").strip() or ("feature/%s" % req)
     if branch.startswith(("/", "\\")) or ".." in branch or re.search(r"[A-Za-z]:[\\/]", branch):
@@ -2066,6 +2113,14 @@ def cmd_lease(args) -> int:
 
         lease = _lease_change(root, action, "%s -> %s" % (req, target or "pending"), mutate)
         if lease is None:
+            return 3
+        problem = _lease_grant_problem(lease, req)
+        if problem:
+            print("LEASE_GRANT_INVALID %s" % problem)
+            return 3
+        problem = _verify_remote_lease_grant(root, lease, req)
+        if problem:
+            print("LEASE_GRANT_UNVERIFIED %s" % problem)
             return 3
         print("LEASED %s %s -> %s expires=%s fence=%s" % (
             lease.get("lease_id"), req, lease.get("agent"),
@@ -2633,35 +2688,68 @@ def normalize_ref(ref: str) -> str:
         raise GitError("ref 请用仓库相对路径（如 BA/contracts/x.md），不要用 ../ 回到仓库根。")
     return value
 
+_MESSAGE_CORE_FIELDS = ("id", "from", "to", "at", "type")
+
+def _single_line_subject(value) -> str:
+    """Normalize a message title to one line (CR/LF replaced by spaces)."""
+    text = str(value or "").replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(r"\s*\n+\s*", " ", text)
+    text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", " ", text)
+    return re.sub(r"[ \t]+", " ", text).strip()
+
+def _banner_subject(lines: list[str]) -> str:
+    """Recover the legacy `[msg] <type> <subject> -> <to>` banner title."""
+    banner = " ".join(line.strip() for line in lines if line.strip())
+    if not banner.startswith("[msg]"):
+        return ""
+    rest = banner[len("[msg]"):].strip()
+    parts = rest.split(None, 1)
+    if len(parts) < 2:
+        return ""
+    body = parts[1]
+    if body.startswith("->"):
+        return ""
+    marker = body.rfind(" -> ")
+    return _single_line_subject(body[:marker] if marker >= 0 else body)
+
 def parse_message(text: str) -> dict | None:
     lines = text.replace("\r\n", "\n").split("\n")
-    if lines and lines[0].startswith("[msg]"):
-        lines = lines[1:]
-    while lines and not lines[0].strip():
-        lines.pop(0)
-    if not lines or lines[0].strip() != "---":
-        return None
-    try:
-        end = next(i for i in range(1, len(lines)) if lines[i].strip() == "---")
-    except StopIteration:
-        return None
-    meta: dict = {}
-    for line in lines[1:end]:
-        if ":" not in line:
+    # Find a structured header block anywhere after the banner. Legacy messages
+    # whose subject contained CR/LF (or an embedded warning) pushed the `---`
+    # header down a few lines; they stay readable without rewriting history.
+    for start, line in enumerate(lines):
+        if line.strip() != "---":
             continue
-        key, value = line.split(":", 1)
-        key, value = key.strip(), value.strip()
-        if value.startswith("[") and value.endswith("]"):
-            meta[key] = [v.strip() for v in value[1:-1].split(",") if v.strip()]
-        else:
-            meta[key] = value
-    meta["body"] = "\n".join(lines[end + 1:]).strip()
-    return meta
+        end = next((i for i in range(start + 1, len(lines))
+                    if lines[i].strip() == "---"), None)
+        if end is None:
+            break
+        meta: dict = {}
+        for raw in lines[start + 1:end]:
+            if ":" not in raw:
+                continue
+            key, value = raw.split(":", 1)
+            key, value = key.strip(), value.strip()
+            if value.startswith("[") and value.endswith("]"):
+                meta[key] = [v.strip() for v in value[1:-1].split(",") if v.strip()]
+            else:
+                meta[key] = value
+        if not all(meta.get(field) for field in _MESSAGE_CORE_FIELDS):
+            continue
+        if not meta.get("subject"):
+            banner_subject = _banner_subject(lines[:start])
+            if banner_subject:
+                meta["subject"] = banner_subject
+        if meta.get("subject"):
+            meta["subject"] = _single_line_subject(meta["subject"])
+        meta["body"] = "\n".join(lines[end + 1:]).strip()
+        return meta
+    return None
 
 def render_message(meta: dict) -> str:
     to = meta.get("to") or []
     cc = meta.get("cc") or []
-    subject = (meta.get("subject") or "").strip()
+    subject = _single_line_subject(meta.get("subject") or "")
     head = [
         "[msg] %s%s -> %s" % (meta.get("type", "fyi"),
                               (" " + subject) if subject else "",
@@ -2676,7 +2764,7 @@ def render_message(meta: dict) -> str:
         head.append("cc: [%s]" % ", ".join(cc))
     head.append("at: %s" % meta["at"])
     head.append("type: %s" % meta["type"])
-    for key in ("ref", "contract", "version", "deadline", "thread", "priority",
+    for key in ("subject", "ref", "contract", "version", "deadline", "thread", "priority",
                 "expect", "reply_by", "re", "result"):
         if meta.get(key):
             head.append("%s: %s" % (key, meta[key]))
@@ -3690,6 +3778,9 @@ def _validate_message(meta: dict) -> list[str]:
     need = EXPECT_DEFAULT.get(meta.get("type"))
     if need and need != "none" and not meta.get("expect"):
         errors.append("%s 缺 expect" % meta["type"])
+    subject = str(meta.get("subject") or "")
+    if "\r" in subject or "\n" in subject:
+        errors.append("subject 含换行")
     body = meta.get("body") or ""
     if len(body) > 2000:
         errors.append("body %d 字符 > 2000" % len(body))
@@ -3994,7 +4085,7 @@ def cmd_msg(args) -> int:
             "ref": ref, "contract": args.contract or "",
             "version": args.version or "", "deadline": args.deadline or "",
             "thread": args.thread or "", "priority": args.priority or "p2",
-            "subject": args.subject or (args.contract or ""),
+            "subject": _single_line_subject(args.subject or (args.contract or "")),
             "expect": expect, "reply_by": getattr(args, "reply_by", "") or "",
         }
         result = _deliver_message(root, meta)
@@ -4209,11 +4300,14 @@ def cmd_msg(args) -> int:
                 "type": reply_type, "body": body, "re": mid}
         if action == "ack":
             meta.update(result=status, contract=target.get("contract", ""), version=target.get("version", ""),
-                        subject="ack %s" % mid, thread=target.get("thread") or mid)
+                        ref=target.get("ref", ""),
+                        subject=_single_line_subject("ack %s" % mid), thread=target.get("thread") or mid)
         else:
             meta.update(thread=target.get("thread") or mid, contract=target.get("contract", ""),
-                        version=target.get("version", ""), ref=args.ref or target.get("ref", ""),
-                        subject="re: %s" % (target.get("subject") or mid), expect="none")
+                        version=target.get("version", ""),
+                        ref=target.get("ref", "") or args.ref or "",
+                        subject=_single_line_subject("re: %s" % (target.get("subject") or mid)),
+                        expect="none")
         result = _deliver_message(root, meta)
         if action == "ack":
             print("ACK %s -> %s %s" % (meta["id"], mid, status))
