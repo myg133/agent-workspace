@@ -15,8 +15,8 @@
 - 优先级：用户/业务 > 线上/阻塞（换出等量）> 技术债/契约（季度配额）> 容量。队列 ≥2×活跃 BA（8 人 ≥16），在飞 ≤BA 数、平均等待 <30 分钟、ack 中位 <4 小时、返工率 <10%（退回/需求）；不足先补队列。
 
 ## 编排与调查
-- 主会话只做编排：看索引、定优先级、派任务、拍板、清 `msg pending` 欠账；不在主会话里做代码/CI 调查，防止调查输出挤占上下文、漏掉新消息。
-- `msg inbox` 列出带 `reply/ack` 或 `question/blocker/handoff/contract-change` 的消息时，尾部会附派发卡片：把消息 id 和只读范围交给 Explore 子 Agent（spawn 带 `AW_MSG_READ=1`，只读 `msg inbox/list/show/pending`，不推进已读），回传 ≤30 行结论，主会话只留结论或落盘路径。
+- 主会话只做编排：看索引、定优先级、派任务、拍板、清 `msg pending` 欠账；不在主会话里做代码/CI 调查、不展开大段消息正文，防止调查输出挤占上下文、漏掉新消息。
+- `msg inbox` 列出带 `reply/ack` 或 `question/blocker/handoff/contract-change` 的消息时，尾部会附派发卡片：先把消息落盘（`aw.py msg inbox --json --no-advance > .aw/tmp/triage/inbox.json`，stdout 不进上下文），再用子 Agent 读文件回报 ≤30 行。OMP 用 `task` 工具（`tasks:[{agent:"scout",...}]`）；任务卡给文件路径、消息 id、只读范围和回报上限。主会话只留结论或落盘路径。
 - 1–2 条便宜命令能看完的结论（<2KB）可自己跑；需要连续记忆、跨天跟进（如长期修复 CI）的活外派独立 BA；纯状态轮询交给 watcher/脚本只报变化。子 Agent 不 claim/不写 bus，结果交回 Planner。
 
 ## 远端与租约

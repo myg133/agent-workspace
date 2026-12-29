@@ -71,6 +71,16 @@ function sessionMismatch(root: string): boolean {
   return !!(map && map.session_authoritative === true && map.session_id && String(map.session_id) !== SESSION)
 }
 
+function roleOf(root: string): string {
+  const roster = readJson(join(root, 'BA', 'plan', 'agents.json'))
+  const entries = Array.isArray(roster?.agents) ? roster.agents : []
+  const entry = entries.find((item: any) => item && item.id === AGENT)
+  const fromRoster = String(entry?.role || '').trim().toLowerCase()
+  if (fromRoster) return fromRoster
+  const session = readJson(join(root, '.aw', 'sessions', AGENT + '.json'))
+  return String(session?.role || '').trim().toLowerCase() || ROLE
+}
+
 export default function (pi: any) {
   if (!AGENT || SUBAGENT || WAKE_DISABLE) {
     note('disabled agent=' + (AGENT || '-') + ' sub=' + SUBAGENT + ' wakeDisable=' + WAKE_DISABLE)
@@ -157,10 +167,18 @@ export default function (pi: any) {
       note('recv source=' + source + ' id=' + id + ' root=' + effectiveRoot + ' session=' + (sessionId || '-'))
       const label = source === 'mcp' ? 'bus' : 'local'
       const subject = raw?.subject ? ' ' + raw.subject : ''
-      const hint = ROLE === 'planner'
-        ? '\n\n你是 Planner：先看索引（msg inbox / msg pending），别在主会话里翻代码或 CI 日志；'
-          + '较重的调查写成任务卡交给子 Agent（spawn 时带 AW_MSG_READ=1），主会话只留结论、派发和拍板。'
-        : '\n\n请用 msg inbox 取正文；纯 fyi 可忽略。'
+      const role = roleOf(effectiveRoot)
+      const hint = role === 'planner'
+        ? '\n\n你是 Planner：先 `msg inbox`/`msg pending` 看索引，别在主会话展开消息正文、代码或 CI 日志。'
+          + '需调查时先把待查消息落盘（`aw.py msg inbox --json --no-advance > .aw/tmp/triage/inbox.json`），'
+          + '再用 `task` 工具（`tasks:[{agent:"scout",...}]`，任务卡给文件路径/消息 ID）拿 ≤30 行结论；'
+          + '主会话只留结论、派发和拍板。'
+        : (role === 'ba' || !role
+          ? '\n\n请用 msg inbox 取正文；纯 fyi 可忽略。'
+            + '\n需要读多文件/调用链/CI 日志或消息正文等较重调查时，直接用 `task` 工具派子 Agent'
+            + '（只读 `agent:"scout"`；按角色契约实现/验证用 `agent:"task"`），主会话只留结论、状态和对外沟通；'
+            + '单文件小改或 1–2 条命令能结束的可自己做。'
+          : '\n\n请用 msg inbox 取正文；纯 fyi 可忽略。')
       const text = '[' + label + '] 收到 1 条消息（' + AGENT + '）：\n- ' + id + ' ' +
         (raw?.from || '') + ' ' + (raw?.type || '') + (raw?.expect ? '/' + raw.expect : '') + subject +
         hint

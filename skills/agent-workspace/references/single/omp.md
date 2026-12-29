@@ -18,7 +18,7 @@ omp
 
 加载写 `.aw/sessions/<agent>.json`（pid/pid_started_at/session），每 30 秒或 `aw.py whoami` 刷 `last_seen`，正常退出 `pid=0`；watcher 管 `.aw/presence/<agent>.json`（online/offline）和 MQTT presence。
 
-一 agent 仅一个权威会话：`.aw/sessions/<agent>.map.json` 的 `session_id` 须匹配 `AW_SESSION_ID`（或 `PI_SESSION_ID`），`session_authoritative=true`；否则 `disabled session-mismatch`。子 Agent 用 `AW_SUBAGENT=1`、`AW_NO_MSG=1`、`AW_ROLE=dev|qa|explore`、`AW_SESSION_ID=<子会话 id>`；子标志或 role 非 ba/planner 禁唤醒。每 agent 一插件，不用 watch `--exec`。
+一 agent 仅一个权威会话：`.aw/sessions/<agent>.map.json` 的 `session_id` 须匹配 `AW_SESSION_ID`（或 `PI_SESSION_ID`），`session_authoritative=true`；否则 `disabled session-mismatch`。OMP 用 `task` 工具派子 Agent（只读调查 `agent:"scout"`，实现/验证 `agent:"task"`），子会话按 `PI_SESSION_FILE` 自动识别，无需手工设 env；独立进程启动才设 `AW_SUBAGENT=1`、`AW_NO_MSG=1`、`AW_ROLE=dev|qa|explore`、`AW_SESSION_ID=<子会话 id>`。子标志或 role 非 ba/planner 禁唤醒。每 agent 一插件，不用 watch `--exec`。
 
 日志 `%USERPROFILE%\.omp\logs\aw-wake.log` 或 `~/.omp/logs/aw-wake.log`，`AW_WAKE_LOG` 覆盖（兼容 `AW_OMP_WAKE_LOG`）；应有 `loaded agent=ba-1 root=...`、`recv <id>`、`steer <n>`。
 ```bash

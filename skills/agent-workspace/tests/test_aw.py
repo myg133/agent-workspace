@@ -176,10 +176,12 @@ class WorkspaceCase(unittest.TestCase):
         out = run(["msg", "inbox"], self.repo, agent="planner-1",
                   extra_env={"AW_ROLE": "planner"})
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertIn("交给 Explore 子 Agent", out.stdout)
-        self.assertIn("AW_MSG_READ=1", out.stdout)
+        self.assertIn("再用子 Agent 读文件", out.stdout)
+        self.assertIn(".aw/tmp/triage/inbox.json", out.stdout)
+        self.assertIn('agent="scout"', out.stdout)
+        self.assertNotIn("AW_MSG_READ=1", out.stdout)
         ba = run(["msg", "inbox", "--all", "--no-advance"], self.repo, agent="ba-1")
-        self.assertNotIn("交给 Explore 子 Agent", ba.stdout)
+        self.assertNotIn("再用子 Agent 读文件", ba.stdout)
 
     def test_repo_option_selects_other_workspace(self):
         other = self.tmp / "other"

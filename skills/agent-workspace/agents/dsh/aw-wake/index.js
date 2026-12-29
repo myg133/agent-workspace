@@ -443,13 +443,20 @@ export function apply(ctx, config) {
       // 一个 MCP 进程服务多个仓库时，调用方必须带 repo；把仓库和身份写进唤醒消息，
       // 免得会话被叫醒后还要自己猜（MCP 进程本身没有会话上下文）。
       const where = group.root ? ' @ ' + group.root : ''
+      const role = roleOf(group.root, group.agent)
       const hint =
-        roleOf(group.root, group.agent) === 'planner'
-          ? '\n\n你是 Planner：先看索引（msg inbox / msg pending），别在主会话里翻代码或 CI 日志；' +
-            '较重的调查写成任务卡交给子 Agent（spawn 时带 AW_MSG_READ=1），主会话只留结论、派发和拍板。'
-          : group.root
-            ? '\n\n请用 msg_inbox 拉取（repo=' + group.root + ', agent_id=' + group.agent + '）；纯 fyi 可只确认、不展开。'
-            : '\n\n请用 msg_inbox 拉取；纯 fyi 可只确认、不展开。'
+        role === 'planner'
+          ? '\n\n你是 Planner：先看索引（msg inbox / msg pending），别在主会话展开消息正文、代码或 CI 日志；' +
+            '需调查时先把待查消息落盘（`aw.py msg inbox --json --no-advance > .aw/tmp/triage/inbox.json`），' +
+            '再用子 Agent 工具读文件回报 ≤30 行；主会话只留结论、派发和拍板。'
+          : role === 'ba' || !role
+            ? (group.root
+                ? '\n\n请用 msg_inbox 拉取（repo=' + group.root + ', agent_id=' + group.agent + '）；纯 fyi 可只确认、不展开。'
+                : '\n\n请用 msg_inbox 拉取；纯 fyi 可只确认、不展开。') +
+              '\n需要读多文件/调用链/CI 日志或消息正文等较重调查时，用子 Agent 工具派子 Agent（OMP 用 task：只读 scout、实现/验证 task），主会话只留结论、状态和对外沟通；单文件小改或 1–2 条命令能结束的可自己做。'
+            : group.root
+              ? '\n\n请用 msg_inbox 拉取（repo=' + group.root + ', agent_id=' + group.agent + '）；纯 fyi 可只确认、不展开。'
+              : '\n\n请用 msg_inbox 拉取；纯 fyi 可只确认、不展开。'
       const text =
         '[bus] 收到 ' + group.messages.length + ' 条消息（' + group.agent + where + '）：\n' +
         lines +

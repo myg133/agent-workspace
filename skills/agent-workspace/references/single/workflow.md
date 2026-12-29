@@ -8,7 +8,7 @@
 
 ## 预算与唤醒
 - 风险测试、探索、预检按 [testing.md](../global/testing.md)、[exploration.md](../global/exploration.md)、[task-sizing.md](../global/task-sizing.md) 和角色契约；single 由 Dev 独占代码探索，BA 预检、QA 不重探；首次 compaction 停。
-- 主会话 ≤60 轮/8 万上下文，一会话一阶段；探索/文档/status 低成本，复杂实现/关键 review 强模型；每 REQ ≤2–3 子 Agent，无预期 diff 不 spawn。换班 `aw.py handoff --note "换班" --next-step "..."`；同一 `AW_AGENT_ID` + 显式 `AW_SESSION_ID`，`aw.py whoami`、`aw.py resume`（[session-budget.md](../global/session-budget.md)、[handoff.md](../global/handoff.md)）。
+- 主会话 ≤60 轮/8 万上下文，一会话一阶段；探索/文档/status 低成本，复杂实现/关键 review 强模型；每 REQ ≤2–3 子 Agent，调查/实现/验证用子 Agent（OMP 用 `task` 工具：只读 `agent:"scout"`，实现/验证 `agent:"task"`），不因无 diff 跳过调查；≤1–2 条便宜命令能结束的可自己做。换班 `aw.py handoff --note "换班" --next-step "..."`；同一 `AW_AGENT_ID` + 显式 `AW_SESSION_ID`，`aw.py whoami`、`aw.py resume`（[session-budget.md](../global/session-budget.md)、[handoff.md](../global/handoff.md)）。
 - 本地原子文件，无网络/Git；决策落 docs `decisions.md`；跨机见 [MQTT + bus](mqtt-bus-protocol.md)。`.aw/{inbox/<agent>/<id>.json,msg-read/<agent>.json,wake/<agent>.json,watch-state.json}`；watch 扫未读，仅写 id/from/type/expect 等摘要，`--exec` 拉起进程、`--ensure` 后台、`--status`/`--stop` 管理。
 ~~~bash
 aw.py msg send --to ba-1 --type question --body "这个接口用 v2 吗？"

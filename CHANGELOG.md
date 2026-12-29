@@ -2,6 +2,14 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。
 
+## [2.15.2] - 2026-12-29
+
+### 修复：子 Agent 提示词可执行，Planner/BA 真正会派发
+
+- OMP 唤醒按 roster/session 解析角色（不再只信 `AW_ROLE` 环境变量），Planner 唤醒明确给出 `task` 工具调用：消息先落盘 `.aw/tmp/triage/inbox.json`，再派 `agent:"scout"` 读文件回报 ≤30 行；BA 唤醒提示读代码/日志、实现、验证用 `task` 工具（`scout` / `task`）。
+- Planner 派发卡片改为落盘 + 子 Agent 读文件，不再要求 OMP 无法传入的 `AW_MSG_READ=1`；独立进程子 Agent 的只读消息口子保留。
+- 同步 SKILL/Planner/BA/Explore/Subagent/探索/预算/消息/单机 OMP 文档：OMP `task` 工具映射明确，去掉“无 diff 不 spawn”和“≤10 轮不派”对只读调查的误伤；DSH/agy 唤醒文案同步更新。
+
 ## [2.15.1] - 2026-12-28
 
 ### 修复：消息发送慢与 outbox 残留

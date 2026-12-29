@@ -4,7 +4,7 @@
 
 ## 2. omp / pi
 
-workspace/single 都只装 `agents/omp/aw-wake.ts`，workspace 配 MCP aw；双源 `notifications/message` 和 `.aw/wake/<agent>.json` 按 id 只 steer 一次。移走旧 `aw-bus.ts` / `aw-single-wake.ts`。只有主会话接管：`session_start` 用 `ctx.agent.kind === "sub"` 跳过，防子会话消费共享 seen 导致 `agent.continue skipped … reason="session-unavailable"`。子 task 同进程不靠 env；CLI 用 PI_SESSION_FILE 的 .jsonl 子目录。AW_SUBAGENT=1 / AW_NO_MSG=1、非 ba/planner/user-delegate、session map 不符禁用；single 另验本机 owner pid。
+workspace/single 都只装 `agents/omp/aw-wake.ts`，workspace 配 MCP aw；双源 `notifications/message` 和 `.aw/wake/<agent>.json` 按 id 只 steer 一次。移走旧 `aw-bus.ts` / `aw-single-wake.ts`。只有主会话接管：`session_start` 用 `ctx.agent.kind === "sub"` 跳过，防子会话消费共享 seen 导致 `agent.continue skipped … reason="session-unavailable"`。OMP 用 `task` 工具派子 Agent（只读 `agent:"scout"`、实现/验证 `agent:"task"`），子 task 同进程不靠 env；CLI 用 PI_SESSION_FILE 的 .jsonl 子目录。AW_SUBAGENT=1 / AW_NO_MSG=1、非 ba/planner/user-delegate、session map 不符禁用；single 另验本机 owner pid。
 
 ~~~powershell
 New-Item -ItemType Directory "$env:USERPROFILE\.omp\agent\extensions" -Force
@@ -69,6 +69,6 @@ python "$skill\agents\codex\aw_wake.py" --agent $agent --thread $thread
 
 - **安装**：在插件目录运行 `./install.sh`（默认安装到 `~/.gemini/config/plugins/aw-wake`，并软链 `~/.local/bin/aw-agy -> ~/.gemini/config/plugins/aw-wake/scripts/aw-agy.sh`）；如本机 `agent-workspace` 尚未包含 `ANTIGRAVITY_*` 支持，可加 `--apply-patch`。卸载用 `./install.sh --uninstall`。
 - **启动隔离会话**：在包含 `.aw/` 的仓库下运行 `aw-agy <agent-id> ba`（默认 `--no-server` 隔离 LS/MCP 进程；可选 `--repo <path>` / `--shared-server`）。
-- **空闲待命**：会话内输入 `/aw-wake` 在后台启动 `wait_wake.py`（`WaitMsBeforeAsync=500, IsDaemon=false`）；新消息抵达 `.aw/wake/<agent>.json` 后退出并唤醒会话。Planner 角色（`AW_ROLE=planner`）唤醒文案会提示先看索引并将较重调查交给子 Agent。
+- **空闲待命**：会话内输入 `/aw-wake` 在后台启动 `wait_wake.py`（`WaitMsBeforeAsync=500, IsDaemon=false`）；新消息抵达 `.aw/wake/<agent>.json` 后退出并唤醒会话。Planner 角色（roster 或 `AW_ROLE=planner`）唤醒文案会提示先看索引、将较重调查交给子 Agent；OMP 用 `task` 工具（只读 `scout` / 实现验证 `task`）。
 - **Hooks 与 MCP**：`SessionStart` 做路由与 watcher 预检；`PreToolUse` 拦截子 Agent 调用 bus/inbox/claim/lease/watch/session 并为主会话注入 `AW_SESSION_ID`；`Stop` 做漏消息兜底与持续待命自动重挂提醒；`scripts/aw-mcp-agy.sh` 自动探测 `python3` 与 `agent-workspace/scripts/aw_mcp.py`（可用 `AW_SKILL_SCRIPTS` / `AW_PYTHON_BIN` 覆盖）。
 - **诊断与开关**：`wait_wake.py --check`（只读校验 `route-ok`）、`--status`（查看 route/watcher/standby/日志）、`--standby-off`（退出持续待命）。默认 `AW_WAKE_SAFE_PROMPT=1` 仅提示数量与 ID；`AW_WAKE_DISABLE=1` 禁用整套插件，`AW_WAKE_STOP_HOOK=0` / `AW_WAKE_PRETOOL_HOOK=0` / `AW_WAKE_AUTO_REARM=0` 可按需关闭单项。

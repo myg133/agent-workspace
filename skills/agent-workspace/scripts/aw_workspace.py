@@ -3709,10 +3709,12 @@ def _planner_triage_card(root: Path, ident: dict, messages: list[dict]) -> str:
     ids = " ".join(str(m.get("id")) for m in heavy)
     return "\n".join([
         "",
-        "--- Planner：主会话只做索引、派发、拍板；上面这些消息别自己翻代码/CI 日志 ---",
-        "交给 Explore 子 Agent，spawn 时带 AW_MSG_READ=1：",
+        "--- Planner：主会话只做索引、派发、拍板；上面这些消息别自己展开调查 ---",
+        "先把待查消息落盘（stdout 不进上下文）：",
+        "  mkdir -p .aw/tmp/triage && aw.py msg inbox --json --no-advance > .aw/tmp/triage/inbox.json",
+        "再用子 Agent 读文件（OMP 用 task 工具 agent=\"scout\"；其他平台用自带 subagent）：",
         "  调查消息：" + ids,
-        "  只读：msg show <id>、仓库代码；禁止 msg send/ack/claim/watch，禁止改文件",
+        "  只读：.aw/tmp/triage/inbox.json、仓库代码；不改文件、不发消息、不 claim/watch",
         "  回报：每条 ≤3 行（要什么 / 影响谁 / 建议动作），总计 ≤30 行；未确认的单列",
     ])
 
