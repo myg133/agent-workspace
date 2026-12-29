@@ -113,6 +113,14 @@ def worktrees(root: Path) -> list[dict]:
 def branch_of(path: Path) -> str:
     return git_out("rev-parse", "--abbrev-ref", "HEAD", cwd=path)
 
+def _display_path(path: Path, root: Path) -> str:
+    if path == root:
+        return "."
+    try:
+        return str(path.relative_to(root))
+    except ValueError:
+        return str(path)
+
 def read_template(name: str) -> str:
     path = TEMPLATE_DIR / name
     if not path.exists():
@@ -263,9 +271,9 @@ def _check_feature_artifacts(root: Path, report) -> None:
         if meta.exists():
             continue
         if old.exists():
-            legacy.append(str(e["path"].relative_to(root)))
+            legacy.append(_display_path(e["path"], root))
         else:
-            missing.append(str(e["path"].relative_to(root)))
+            missing.append(_display_path(e["path"], root))
     if legacy:
         report(WARN, "feature 产物", "旧 .feature（%s）；运行 aw.py upgrade 迁移" % ", ".join(legacy))
     if missing:
@@ -365,7 +373,7 @@ def cmd_audit(args) -> int:
     print("\n== worktree 拓扑")
     rows = []
     for e in worktrees(root):
-        rel = "." if e["path"] == root else str(e["path"].relative_to(root))
+        rel = _display_path(e["path"], root)
         try:
             dirty = git("status", "--porcelain", cwd=e["path"], check=False).stdout.strip()
         except OSError:

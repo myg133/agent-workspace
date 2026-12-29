@@ -604,6 +604,13 @@ class WorkspaceCase(unittest.TestCase):
         out = run(["verify"], self.repo)
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
 
+    def test_audit_lists_external_worktree(self):
+        external = self.tmp / "external-wt"
+        git(["worktree", "add", "--detach", str(external), "HEAD"], self.repo)
+        out = run(["audit"], self.repo, agent=None)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn(str(external), out.stdout)
+
     def test_verify_flags_legacy_feature_meta(self):
         run(["queue", "add", "REQ-001"], self.repo, agent="ba-1")
         run(["claim", "next"], self.repo, agent="ba-1")
