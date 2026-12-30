@@ -4131,15 +4131,17 @@ def cmd_msg(args) -> int:
         messages = load_all_messages(root, ident["agent_id"], fetch=not args.no_fetch)
         if not args.all:
             messages = [m for m in messages if _is_mine(m, ident)]
+        inbox = action == "inbox" and not args.all
+        if inbox:
+            universe = {m["id"] for m in messages if m.get("id")}
+            read = _read_ids(root, ident["agent_id"], messages)
+            messages = [m for m in messages if m.get("id") not in read]
         if args.sender:
             messages = [m for m in messages if m.get("from") == args.sender]
         if args.since:
             messages = [m for m in messages if (m.get("at") or "") >= args.since]
         messages.sort(key=lambda m: m.get("_seq", 0))
-        universe = {m.get("id") for m in messages if m.get("id")}
-        if action == "inbox" and not args.all:
-            read = _read_ids(root, ident["agent_id"], messages)
-            messages = [m for m in messages if m.get("id") not in read]
+        if inbox:
             if args.limit:
                 # 未读时取最旧的 N 条，避免"只显示最新、旧的被永久跳过"
                 show = messages[:args.limit]
@@ -4162,7 +4164,7 @@ def cmd_msg(args) -> int:
                 card = _planner_triage_card(root, ident, show)
                 if card:
                     print(card)
-        if show and action == "inbox" and not args.no_advance and not args.all and not read_only:
+        if show and inbox and not args.no_advance and not read_only:
             _write_read_ids(root, ident["agent_id"],
                             {m["id"] for m in show if m.get("id")}, universe)
         return 0
@@ -4213,7 +4215,8 @@ def cmd_msg(args) -> int:
                 if args.consume:
                     _write_read_ids(root, ident["agent_id"],
                                     {m["id"] for m in candidates if m.get("id")},
-                                    {m["id"] for m in load_bus_messages(root, fetch=False) if m.get("id")})
+                                    {m["id"] for m in load_all_messages(root, ident["agent_id"], fetch=False)
+                                     if m.get("id")})
                 return 0
             remaining = deadline - time.time()
             if remaining <= 0:

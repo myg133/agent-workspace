@@ -1363,6 +1363,39 @@ class WorkspaceCase(unittest.TestCase):
         second = run(["msg", "inbox", "--limit", "2", "--full"], self.repo, agent="ba-1")
         self.assertIn("m3", second.stdout)
 
+    def test_inbox_filters_preserve_read_history(self):
+        def inbox(*options):
+            out = run(["msg", "inbox", "--json", *options], self.repo, agent="ba-1")
+            self.assertEqual(out.returncode, 0, out.stderr)
+            return [m["body"] for m in json.loads(out.stdout)["messages"]]
+
+        self._inject("\n".join([
+            "[msg] fyi old -> ba-1", "", "---", "id: abc12345",
+            "from: planner", "to: [ba-1]", "at: 2020-01-01T00:00:00Z", "type: fyi",
+            "---", "old",
+        ]))
+        for sender, body in (("ba-2", "read"), ("planner", "target"),
+                             ("planner", "later"), ("ba-2", "other")):
+            out = run(["msg", "send", "--to", "ba-1", "--body", body], self.repo, agent=sender)
+            self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(inbox("--limit", "2"), ["old", "read"])
+        self.assertEqual(inbox("--sender", "planner", "--since", "2021-01-01T00:00:00Z",
+                               "--limit", "1"), ["target"])
+        self.assertEqual(inbox(), ["later", "other"])
+
+    def test_wait_consume_preserves_local_read_history(self):
+        self._set_transport({"transport": {"mode": "local"}})
+        run(["msg", "send", "--to", "ba-1", "--body", "local"], self.repo, agent="ba-2")
+        first = run(["msg", "inbox", "--json"], self.repo, agent="ba-1")
+        self.assertEqual(json.loads(first.stdout)["messages"][0]["body"], "local")
+        self._set_transport({"transport": {"mode": "bus"}})
+        run(["msg", "send", "--to", "ba-1", "--body", "target"], self.repo, agent="planner")
+        found = run(["msg", "wait", "--sender", "planner", "--consume", "--timeout", "1",
+                     "--json"], self.repo, agent="ba-1")
+        self.assertEqual(json.loads(found.stdout)["messages"][0]["body"], "target")
+        remaining = run(["msg", "inbox", "--json"], self.repo, agent="ba-1")
+        self.assertEqual(json.loads(remaining.stdout)["messages"], [])
+
     def test_read_state_is_per_agent(self):
         run(["msg", "send", "--to", "all", "--body", "broadcast"], self.repo, agent="ba-1")
         run(["msg", "inbox"], self.repo, agent="ba-1")
