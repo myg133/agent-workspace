@@ -4,4 +4,4 @@
 
 读 `code/`、`feature-REQ-xxx/`、`BA/demands/REQ-xxx/`、`BA/bugs/`、`BA/plan/`、`BA/decisions/`、`BA/contracts/`、`git log`；bus 用 `git log origin/bus --reverse --format='%h %aI %s'`，禁 `aw.py msg`（写会话）及 send/ack/flush。`aw.py doctor` / `stats` 可用，仅确保 `.aw`。
 
-结论 ≤3 句，每条附文件:行/REQ/commit。列进行中、待验证、阻塞、不确定；区分代码/文档并指出冲突，不猜。Guide 随问随答；Explore 是 BA spawn、限时、交证据的一次性子 Agent。
+结论 ≤3 句，每条附文件:行/REQ/commit。列进行中、待验证、阻塞、不确定；区分代码/文档并指出冲突，不猜。Guide 随问随答；Explore 是父会话按 Explore 角色派、限时、交证据的一次性子 Agent。

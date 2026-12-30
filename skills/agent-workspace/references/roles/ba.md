@@ -18,9 +18,9 @@
 
 ## 派单与状态
 - 仅业务探索，写 AC 读代码只到够用并交证据（[exploration.md](../global/exploration.md)）；按 [task-sizing.md](../global/task-sizing.md) 预检：1 模块、≤5 文件、1 AC 组直派；2–3 模块、接口不清或无法列文件/验证先 Explore；>3 模块、DB + API + UI、迁移 + 契约必拆。
-- 一 worktree 一 REQ。briefing：`<skill>/references/roles/dev.md`、REQ、绝对 worktree/文档路径（`{demand,acceptance,design-summary}.md`、`test-cases/`）、分支/`develop@<sha>`；附 `assets/templates/session-card.md.tpl`（预期 diff、依赖、验证命令；新测试 ≤3，fast/related；full 交 QA/CI）、`assets/templates/exploration-evidence.md.tpl`（path:line）。最多 2 子 Agent，超限拆；无代码改动不派 Dev，但需要调查代码/日志时仍派只读 Explore。OMP 直接用 `task` 工具派子 Agent（`agent:"scout"` 只读、`agent:"task"` 实现/验证），子会话自动识别，不用手工设 env；独立进程启动才设 `AW_SUBAGENT=1` / `AW_NO_MSG=1` / `AW_ROLE=dev|qa|explore`。只改本 worktree，不 merge/新增依赖/改状态，回父不走 bus。QA 风险用例可并行补给 Dev。
+- 一 worktree 一 REQ。briefing：`<skill>/references/roles/dev.md`、REQ、绝对 worktree/文档路径（`{demand,acceptance,design-summary}.md`、`test-cases/`）、分支/`develop@<sha>`；附 `assets/templates/session-card.md.tpl`（预期 diff、依赖、验证命令；新测试 ≤3，fast/related；full 交 QA/CI）、`assets/templates/exploration-evidence.md.tpl`（path:line）。最多 2 子 Agent，超限拆；无代码改动不派 Dev，但需要调查代码/日志时仍派 Explore 角色子 Agent。按角色派单（Explore/Dev/QA/Deploy），任务卡按 [subagent-contract.md](subagent-contract.md) 写明角色、契约、读写范围和产出；平台工具映射见 [agent-plugins.md](../global/agent-plugins.md)，不要用匿名通用 Agent 代替角色。独立进程启动才设 `AW_SUBAGENT=1` / `AW_NO_MSG=1` / `AW_ROLE=dev|qa|explore`。Dev 子 Agent 必须可写，只改本 worktree，不 merge/新增依赖/改状态，回父不走 bus。QA 风险用例可并行补给 Dev。
 - Dev handoff 即退：**进行中 → 待验证**，派 QA Pre-merge。状态看 claim、`status.md`、`feature-meta/verification-report.md`。
-- QA 过：**待验证 → 已验证**，交 Planner 分支/HEAD/基线/测试；不过 **→ 已退回**，写 `return_reason`，仅带原因/上版报告派新 Dev 子 Agent（OMP 用 `task` 工具）续原 worktree。合并且 Post-merge 过 **→ 已完成**；取消 **→ 已取消** 强制回收。
+- QA 过：**待验证 → 已验证**，交 Planner 分支/HEAD/基线/测试；不过 **→ 已退回**，写 `return_reason`，仅带原因/上版报告派新 Dev 角色子 Agent 续原 worktree。合并且 Post-merge 过 **→ 已完成**；取消 **→ 已取消** 强制回收。
 - 状态提交先 pull rebase demand，改 `status.md`、同步生成调度快照，`git commit -m "[BA] REQ-001: 进行中→待验证 (关联: REQ-001) [session: <id>]"`，`git push origin demand`。
 
 ## Bug、远端与回收

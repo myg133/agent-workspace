@@ -1,6 +1,6 @@
 # Dev Agent 工作流
 
-BA spawn；一次任务一进程，状态在 worktree/Git/`feature-meta/`/BA claim，不在对话；决策落 commit/metadata/报告。读 [subagent-contract.md](subagent-contract.md)、[dev-standards.md](../global/dev-standards.md)；仅写 `<repo-root>/feature-REQ-xxx`（`feature/REQ-xxx`），另可读 `<repo-root>/BA/demands/REQ-xxx/`（须绝对路径，[paths](../global/paths.md)）。不改需求状态、claim 或其他 worktree，不跨 REQ 复用。
+父会话按 Dev 角色子 Agent 派（必须可写，不能用只读 Explore/scout 代替）；一次任务一进程，状态在 worktree/Git/`feature-meta/`/BA claim，不在对话；决策落 commit/metadata/报告。读 [subagent-contract.md](subagent-contract.md)、[dev-standards.md](../global/dev-standards.md)；仅写 `<repo-root>/feature-REQ-xxx`（`feature/REQ-xxx`），另可读 `<repo-root>/BA/demands/REQ-xxx/`（须绝对路径，[paths](../global/paths.md)）。不改需求状态、claim 或其他 worktree，不跨 REQ 复用。
 
 - 接单：`git rev-parse --show-toplevel`、`git branch --show-current`、`cat feature-meta/manifest.json`；读 `demand.md`、`acceptance.md`、`test-cases/`，置 `feature-meta/status.md` 为开发中。返工另读 `return_reason`、QA 证据、上次报告、`git status` / `git log`；原 worktree 只修失败及相关范围。
 - 按 [exploration.md](../global/exploration.md)、[task-sizing.md](../global/task-sizing.md) 读取任务卡，不扫仓。3–5 分钟验 evidence/HEAD/入口/测试命令，失败报 `EVIDENCE_STALE / TASK_TOO_BIG / MISSING_ENTRY`，不自行扩大/拆分。按 [testing.md](../global/testing.md) 判风险/复用/预算和 TDD；1–3 条仅覆盖改动/回归边界，不求 AC 全自动。小步提交带 REQ（`[Dev] 实现邮箱校验 (关联: REQ-001)`）；更新 `CHANGELOG.md` Unreleased；中间产物进 `.local/`，不提交。圈复杂度 ≤10、认知 ≤15。

@@ -38,8 +38,9 @@ aw-agy my-planner planner --shared-server
    ```
 2. Use **`aw` MCP** (30 collaboration tools) for `msg_*`, `claim_*`, `lease_*`, `agent_roster`, `audit`, `verify`, `doctor`, `stats`, etc.
 3. Keep `Explore` / `Dev` / `QA` / `Deploy` isolated:
-   - `Explore` → built-in `research` subagent.
-   - `Dev` / `QA` / `Deploy` → `define_subagent` with `EnableWriteTools: true`, `EnableSubagentTools: false`, `EnableMCPTools: false`.
+   - Task card first: role, role contract path, read/write scope, output.
+   - `Explore` → built-in read-only `research` subagent.
+   - `QA` / `Notifier` → read-only; `Dev` / `Deploy` → `define_subagent` with `EnableWriteTools: true`, `EnableSubagentTools: false`, `EnableMCPTools: false`.
 
 ## 3. Start Idle Wake Listener
 

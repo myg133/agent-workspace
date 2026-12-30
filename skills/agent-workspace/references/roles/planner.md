@@ -16,7 +16,7 @@
 
 ## 编排与调查
 - 主会话只做编排：看索引、定优先级、派任务、拍板、清 `msg pending` 欠账；不在主会话里做代码/CI 调查、不展开大段消息正文，防止调查输出挤占上下文、漏掉新消息。
-- `msg inbox` 列出带 `reply/ack` 或 `question/blocker/handoff/contract-change` 的消息时，尾部会附派发卡片：先把消息落盘（`aw.py msg inbox --json --no-advance > .aw/tmp/triage/inbox.json`，stdout 不进上下文），再用子 Agent 读文件回报 ≤30 行。OMP 用 `task` 工具（`tasks:[{agent:"scout",...}]`）；任务卡给文件路径、消息 id、只读范围和回报上限。主会话只留结论或落盘路径。
+- `msg inbox` 列出带 `reply/ack` 或 `question/blocker/handoff/contract-change` 的消息时，尾部会附派发卡片：先把消息落盘（`aw.py msg inbox --json --no-advance > .aw/tmp/triage/inbox.json`，stdout 不进上下文），再按 Explore 角色派只读子 Agent 读文件回报 ≤30 行。任务卡按 [subagent-contract.md](subagent-contract.md) 写明角色、契约、文件路径、消息 id、只读范围和回报上限；平台工具映射见 [agent-plugins.md](../global/agent-plugins.md)。主会话只留结论或落盘路径。
 - 1–2 条便宜命令能看完的结论（<2KB）可自己跑；需要连续记忆、跨天跟进（如长期修复 CI）的活外派独立 BA；纯状态轮询交给 watcher/脚本只报变化。子 Agent 不 claim/不写 bus，结果交回 Planner。
 
 ## 远端与租约

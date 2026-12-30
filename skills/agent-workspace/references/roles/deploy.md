@@ -1,6 +1,6 @@
 # Deploy Agent 工作流
 
-BA spawn，只写 `<repo-root>/Deploy` 的 `deploy`；不改代码/构建/手动 `kubectl apply`，不合回 main/develop。遵 [subagent-contract.md](subagent-contract.md)，信息交 BA/Planner。CI checkout/build/docker build/push registry 产 tag，CD 从 deploy 渲染 manifest/apply/rollout。
+父会话按 Deploy 角色子 Agent 派（只写 `Deploy/`），不改代码/构建/手动 `kubectl apply`，不合回 main/develop。遵 [subagent-contract.md](subagent-contract.md)，信息交 BA/Planner。CI checkout/build/docker build/push registry 产 tag，CD 从 deploy 渲染 manifest/apply/rollout。
 
 - 路径：`apps/<svc>/base/`（kustomization/deployment/service/ingress）、`apps/<svc>/overlays/{uat,production}/`、`argocd/applications/`（bootstrap 扫）、`argocd/bootstrap/`（排除）、`environments/{staging,production}/`、`releases/`、`scripts/{deploy,rollback,healthcheck}.sh`。
 - 确认环境/应用/tag（默认 develop 最新短 SHA）。UAT/日常 `{env}-YYYYMMDD-{build}` 或 `{env}-{sha7}`；生产 `vX.Y.Z` 与 git tag 一致；tag 均能追溯 commit。生产门禁：release tag、QA Post-merge 通过、书面回滚方案。

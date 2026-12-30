@@ -51,7 +51,7 @@ CLI-only：`agent whoami` / `agent check` / `agent presence`（真实 session、
 
 返回 JSON 文本 `{ok,exit_code,stdout,stderr,agent}`。0 成功、3 业务拒绝、4 未读门禁，均 `isError=false`；`ALREADY_HOLDING`/`UNREAD_MESSAGES` 在 stdout 首行。Planner/BA 注册后 publish，别机 pull --rebase；发送前先 pull；roster JSON `id/role/status/host/session_alive`，离岗 deactivate、收工 exit。
 
-`msg_send`/`msg_ack` 仅 BA/Planner/user-delegate；workspace 有 active Planner 时 `msg report` 与 `decision` 仅 user-delegate（decision 也可 Planner），BA 转述不算用户意图。子 Agent 用 AW_ROLE=dev/roster dev，不复用 BA。`msg_wait` 优先于轮询，参数 timeout（≤120s）/interval/consume、过滤 thread/contract/type/sender。命中 `{"found":true,"count":N,"messages":[...]}` exit 0；超时 found:false exit 3；默认不消费，consume:true 或 inbox 才推进。
+`msg_send`/`msg_ack` 仅 BA/Planner/user-delegate；workspace 有 active Planner 时 `msg report` 与 `decision` 仅 user-delegate（decision 也可 Planner），BA 转述不算用户意图。子 Agent 用 AW_ROLE=dev|qa|explore|deploy 或 roster 对应角色，不复用 BA。`msg_wait` 优先于轮询，参数 timeout（≤120s）/interval/consume、过滤 thread/contract/type/sender。命中 `{"found":true,"count":N,"messages":[...]}` exit 0；超时 found:false exit 3；默认不消费，consume:true 或 inbox 才推进。
 
 ## Linux / macOS
 

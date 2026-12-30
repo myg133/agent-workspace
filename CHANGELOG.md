@@ -2,6 +2,14 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。
 
+## [2.15.3] - 2026-12-30
+
+### 修复：恢复角色子 Agent 与通用唤醒提示
+
+- 子 Agent 按角色定义（Explore / Dev / QA / Deploy / Notifier），任务卡写明角色、角色契约、读写范围和产出；Dev 必须可写 worktree，不能用只读 Explore/scout 代替，平台通用 Agent 只是执行载体。
+- 唤醒提示统一为平台/角色无关文案：看消息索引、按当前角色处理、较重调查/实现/验证派角色子 Agent、主会话只留结论/派发/对外沟通；移除 OMP/DSH/agy 中硬编码的工具名和 Planner/BA 分支。
+- 平台子 Agent 映射集中到 `agent-plugins.md`；同步 SKILL、Planner/BA/子 Agent 角色、探索/预算/预检、消息、single 文档、agy 规则与 Planner triage 卡片；更新回归测试。
+
 ## [2.15.2] - 2026-12-29
 
 ### 修复：子 Agent 提示词可执行，Planner/BA 真正会派发

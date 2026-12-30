@@ -3712,7 +3712,7 @@ def _planner_triage_card(root: Path, ident: dict, messages: list[dict]) -> str:
         "--- Planner：主会话只做索引、派发、拍板；上面这些消息别自己展开调查 ---",
         "先把待查消息落盘（stdout 不进上下文）：",
         "  mkdir -p .aw/tmp/triage && aw.py msg inbox --json --no-advance > .aw/tmp/triage/inbox.json",
-        "再用子 Agent 读文件（OMP 用 task 工具 agent=\"scout\"；其他平台用自带 subagent）：",
+        "再用 Explore 角色子 Agent 读文件（任务卡写明角色、角色契约、文件路径、消息 id 和回报上限；平台映射见 references/global/agent-plugins.md）：",
         "  调查消息：" + ids,
         "  只读：.aw/tmp/triage/inbox.json、仓库代码；不改文件、不发消息、不 claim/watch",
         "  回报：每条 ≤3 行（要什么 / 影响谁 / 建议动作），总计 ≤30 行；未确认的单列",

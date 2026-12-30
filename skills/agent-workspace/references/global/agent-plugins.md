@@ -2,9 +2,22 @@
 
 同仓库 `aw.py watch --ensure --interval 5` / `aw.py watch --status`（MQTT 约 1s，否则 interval，复用已有 watcher）。一 agent 一进程/终端/插件，AW_AGENT_ID 不写死在共享配置。插件只 wake，不用 inbox 代消费、不回复/ack/claim。通知仅 id/from/type/expect/subject 等摘要，无正文；bus 是审计，`msg_inbox` 取正文。卸载删插件并重启，watcher 可保留。
 
+## 平台子 Agent 映射
+
+角色固定为 Explore / Dev / QA / Deploy / Notifier（见 [subagent-contract.md](../roles/subagent-contract.md)）；平台工具只是执行载体。任务卡第一行写 `角色：<role>`、角色契约路径、允许读写、输入和产出；不要用匿名通用子 Agent 代替角色，不能用只读 Explore 代替 Dev。
+
+| 平台 | 只读角色（Explore / QA / Notifier） | 可写角色（Dev / Deploy） |
+|---|---|---|
+| OMP | `task` 工具：只读调查 `agent:"scout"`；只读验证可用 `agent:"reviewer"`（可运行命令）；`name` 标 `Explore-...` / `QA-...` / `Notifier-...` | `agent:"task"`，`name` 标 `Dev-REQ-xxx` / `Deploy-...`；任务卡先写角色与角色契约 |
+| DSH | 平台自带只读 subagent，任务卡声明角色 | 平台自带可写 subagent，限任务卡范围 |
+| agy | 内置 `research`（Explore）；QA/Notifier 用只读配置 | `define_subagent`，仅 Dev/Deploy 开写工具；关闭 `EnableSubagentTools` / `EnableMCPTools` |
+| Codex / 无子 Agent 工具 | 独立进程或会话，设 `AW_SUBAGENT=1` / `AW_NO_MSG=1` / `AW_ROLE=<role>` | 同左，按角色契约读写 |
+
+OMP `task` 同进程不能传 env，子会话按 `PI_SESSION_FILE` 的 `.jsonl/` 子目录形状识别；独立进程才设 `AW_SUBAGENT=1` / `AW_NO_MSG=1` / `AW_ROLE=<role>` / `AW_SESSION_ID=<id>`。子 Agent 需要看消息时，父会话先 `msg inbox --json --no-advance` 落盘 `.aw/tmp/triage/inbox.json`，子 Agent 读文件；独立进程且任务卡明确 `AW_MSG_READ=1` 才读消息。
+
 ## 2. omp / pi
 
-workspace/single 都只装 `agents/omp/aw-wake.ts`，workspace 配 MCP aw；双源 `notifications/message` 和 `.aw/wake/<agent>.json` 按 id 只 steer 一次。移走旧 `aw-bus.ts` / `aw-single-wake.ts`。只有主会话接管：`session_start` 用 `ctx.agent.kind === "sub"` 跳过，防子会话消费共享 seen 导致 `agent.continue skipped … reason="session-unavailable"`。OMP 用 `task` 工具派子 Agent（只读 `agent:"scout"`、实现/验证 `agent:"task"`），子 task 同进程不靠 env；CLI 用 PI_SESSION_FILE 的 .jsonl 子目录。AW_SUBAGENT=1 / AW_NO_MSG=1、非 ba/planner/user-delegate、session map 不符禁用；single 另验本机 owner pid。
+workspace/single 都只装 `agents/omp/aw-wake.ts`，workspace 配 MCP aw；双源 `notifications/message` 和 `.aw/wake/<agent>.json` 按 id 只 steer 一次。移走旧 `aw-bus.ts` / `aw-single-wake.ts`。只有主会话接管：`session_start` 用 `ctx.agent.kind === "sub"` 跳过，防子会话消费共享 seen 导致 `agent.continue skipped … reason="session-unavailable"`。OMP 子 Agent 角色与 `task` 工具映射见上节；子 task 同进程不靠 env；CLI 用 PI_SESSION_FILE 的 .jsonl 子目录。AW_SUBAGENT=1 / AW_NO_MSG=1、非 ba/planner/user-delegate、session map 不符禁用；single 另验本机 owner pid。
 
 ~~~powershell
 New-Item -ItemType Directory "$env:USERPROFILE\.omp\agent\extensions" -Force
@@ -69,6 +82,6 @@ python "$skill\agents\codex\aw_wake.py" --agent $agent --thread $thread
 
 - **安装**：在插件目录运行 `./install.sh`（默认安装到 `~/.gemini/config/plugins/aw-wake`，并软链 `~/.local/bin/aw-agy -> ~/.gemini/config/plugins/aw-wake/scripts/aw-agy.sh`）；如本机 `agent-workspace` 尚未包含 `ANTIGRAVITY_*` 支持，可加 `--apply-patch`。卸载用 `./install.sh --uninstall`。
 - **启动隔离会话**：在包含 `.aw/` 的仓库下运行 `aw-agy <agent-id> ba`（默认 `--no-server` 隔离 LS/MCP 进程；可选 `--repo <path>` / `--shared-server`）。
-- **空闲待命**：会话内输入 `/aw-wake` 在后台启动 `wait_wake.py`（`WaitMsBeforeAsync=500, IsDaemon=false`）；新消息抵达 `.aw/wake/<agent>.json` 后退出并唤醒会话。Planner 角色（roster 或 `AW_ROLE=planner`）唤醒文案会提示先看索引、将较重调查交给子 Agent；OMP 用 `task` 工具（只读 `scout` / 实现验证 `task`）。
+- **空闲待命**：会话内输入 `/aw-wake` 在后台启动 `wait_wake.py`（`WaitMsBeforeAsync=500, IsDaemon=false`）；新消息抵达 `.aw/wake/<agent>.json` 后退出并唤醒会话。唤醒文案统一提示先看索引、较重调查/实现/验证按角色派子 Agent，主会话只留结论、派发和对外沟通；不按平台/角色硬编码工具名。平台映射见上节。
 - **Hooks 与 MCP**：`SessionStart` 做路由与 watcher 预检；`PreToolUse` 拦截子 Agent 调用 bus/inbox/claim/lease/watch/session 并为主会话注入 `AW_SESSION_ID`；`Stop` 做漏消息兜底与持续待命自动重挂提醒；`scripts/aw-mcp-agy.sh` 自动探测 `python3` 与 `agent-workspace/scripts/aw_mcp.py`（可用 `AW_SKILL_SCRIPTS` / `AW_PYTHON_BIN` 覆盖）。
 - **诊断与开关**：`wait_wake.py --check`（只读校验 `route-ok`）、`--status`（查看 route/watcher/standby/日志）、`--standby-off`（退出持续待命）。默认 `AW_WAKE_SAFE_PROMPT=1` 仅提示数量与 ID；`AW_WAKE_DISABLE=1` 禁用整套插件，`AW_WAKE_STOP_HOOK=0` / `AW_WAKE_PRETOOL_HOOK=0` / `AW_WAKE_AUTO_REARM=0` 可按需关闭单项。

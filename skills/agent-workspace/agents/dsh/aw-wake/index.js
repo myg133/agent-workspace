@@ -159,15 +159,6 @@ export function apply(ctx, config) {
     return new Set(Array.isArray(raw?.ids) ? raw.ids.map(String) : [])
   }
 
-  function roleOf(root, agent) {
-    const roster = readJson(path.join(root, 'BA', 'plan', 'agents.json'))
-    const entry = (Array.isArray(roster?.agents) ? roster.agents : []).find(a => a && a.id === agent)
-    const fromRoster = String(entry?.role ?? '').trim().toLowerCase()
-    if (fromRoster) return fromRoster
-    const session = readJson(path.join(sessionsDirOf(root), agent + '.json'))
-    return String(session?.role ?? '').trim().toLowerCase()
-  }
-
   function realId(value) {
     const id = String(value ?? '').trim()
     if (!id || id.startsWith('proc-')) return ''
@@ -443,20 +434,11 @@ export function apply(ctx, config) {
       // 一个 MCP 进程服务多个仓库时，调用方必须带 repo；把仓库和身份写进唤醒消息，
       // 免得会话被叫醒后还要自己猜（MCP 进程本身没有会话上下文）。
       const where = group.root ? ' @ ' + group.root : ''
-      const role = roleOf(group.root, group.agent)
-      const hint =
-        role === 'planner'
-          ? '\n\n你是 Planner：先看索引（msg inbox / msg pending），别在主会话展开消息正文、代码或 CI 日志；' +
-            '需调查时先把待查消息落盘（`aw.py msg inbox --json --no-advance > .aw/tmp/triage/inbox.json`），' +
-            '再用子 Agent 工具读文件回报 ≤30 行；主会话只留结论、派发和拍板。'
-          : role === 'ba' || !role
-            ? (group.root
-                ? '\n\n请用 msg_inbox 拉取（repo=' + group.root + ', agent_id=' + group.agent + '）；纯 fyi 可只确认、不展开。'
-                : '\n\n请用 msg_inbox 拉取；纯 fyi 可只确认、不展开。') +
-              '\n需要读多文件/调用链/CI 日志或消息正文等较重调查时，用子 Agent 工具派子 Agent（OMP 用 task：只读 scout、实现/验证 task），主会话只留结论、状态和对外沟通；单文件小改或 1–2 条命令能结束的可自己做。'
-            : group.root
-              ? '\n\n请用 msg_inbox 拉取（repo=' + group.root + ', agent_id=' + group.agent + '）；纯 fyi 可只确认、不展开。'
-              : '\n\n请用 msg_inbox 拉取；纯 fyi 可只确认、不展开。'
+      const hint = '\n\n' + (group.root
+        ? '请用 msg_inbox 拉取（repo=' + group.root + ', agent_id=' + group.agent + '）；纯 fyi 可确认、不展开。'
+        : '请用 msg_inbox 拉取；纯 fyi 可确认、不展开。')
+        + '\n较重的调查、实现或验证按角色派子 Agent（Explore/Dev/QA/Deploy），任务卡写明角色、契约、读写范围和产出；'
+        + '主会话只留结论、派发和对外沟通；轻量查询可自己做。'
       const text =
         '[bus] 收到 ' + group.messages.length + ' 条消息（' + group.agent + where + '）：\n' +
         lines +

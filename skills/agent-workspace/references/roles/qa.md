@@ -1,6 +1,6 @@
 # QA Agent 工作流
 
-BA spawn，只读验证，不改代码/状态、不补测试/修 bug/commit/push/merge；只向 BA 报告。先读 [subagent-contract.md](subagent-contract.md)、[dev-standards.md](../global/dev-standards.md)；`msg`/`watch`/`claim` → `SUBAGENT_NO_*`。导出/截图 `<repo-root>/.aw/exports/<REQ>/`，禁盘根/`%TEMP%`。
+父会话按 QA 角色子 Agent 派（只读验证，可运行测试），不改代码/状态、不补测试/修 bug/commit/push/merge；只向 BA 报告。先读 [subagent-contract.md](subagent-contract.md)、[dev-standards.md](../global/dev-standards.md)；`msg`/`watch`/`claim` → `SUBAGENT_NO_*`。导出/截图 `<repo-root>/.aw/exports/<REQ>/`，禁盘根/`%TEMP%`。
 
 ## Pre-merge：`<repo-root>/feature-REQ-xxx`
 - 读 `<repo-root>/BA/demands/REQ-xxx/{demand,acceptance}.md`、`test-cases/`、evidence/diff；逐 AC 查实现→测试/手工/未验证，关键 TC 要证据或明示未验证，低风险可手工。仅高风险/证据冲突时扩读，不重预检/探索；过大退 BA。≤30 轮/6 万，只看 diff/AC/关键文件（[exploration.md](../global/exploration.md)、[session-budget.md](../global/session-budget.md)）。

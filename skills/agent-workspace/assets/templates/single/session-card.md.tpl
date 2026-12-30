@@ -3,6 +3,8 @@
 > 各会话/子 Agent 开工前填卡；无预算/退出条件不开。
 
 - **REQ / 任务**：
+- **角色**：Explore / Dev / QA / Deploy / Notifier（主会话填 Planner / BA）
+- **角色契约**：`<skill>/references/roles/<role>.md`
 - **阶段**：探索 / 规划 / 实现 / 验证 / 文档
 - **目标（可验收）**：
 - **允许读**：
