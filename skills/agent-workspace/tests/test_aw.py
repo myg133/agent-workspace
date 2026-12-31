@@ -199,6 +199,16 @@ class WorkspaceCase(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual(json.loads(out.stdout)["repo"], str(self.repo))
 
+    def test_whoami_alias_matches_agent_whoami(self):
+        out = run(["whoami", "--json"], self.repo, agent="ba-1")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        data = json.loads(out.stdout)
+        self.assertEqual(data["agent_id"], "ba-1")
+        blocked = run(["whoami"], self.repo, agent="ba-1",
+                      extra_env={"AW_SUBAGENT": "1"})
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn("SUBAGENT_NO_", blocked.stderr)
+
     def test_repo_missing_dir_exits_2(self):
         missing = self.tmp / "missing-repo"
         out = run(["--repo", str(missing), "agent", "whoami"],

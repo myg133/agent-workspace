@@ -2313,6 +2313,10 @@ def _agent_resume(root: Path, ident: dict, args) -> int:
             print("  next      : msg show <id> / msg inbox（先别清空未处理消息）")
     return 0
 
+def cmd_whoami(args) -> int:
+    args.action = "whoami"
+    return cmd_agent(args)
+
 def cmd_agent(args) -> int:
     _reject_subagent("agent")
     root = repo_root()
@@ -4937,7 +4941,7 @@ CLI_ONLY = [
     {"name": "agent handoff", "summary": "换班：记录未读/claim，保留 claim", "audience": "agent"},
     {"name": "agent resume", "summary": "新会话恢复 handoff，不消费消息", "audience": "agent"},
     {"name": "agent token", "summary": "轮换 agent 令牌", "audience": "human"},
-    {"name": "agent whoami", "summary": "身份、session、PID；MCP 不再提供", "audience": "any"},
+    {"name": "agent whoami", "summary": "身份、session、PID（也支持顶层 whoami）；MCP 不再提供", "audience": "any"},
     {"name": "agent check", "summary": "身份与绑定检查；MCP 不再提供", "audience": "any"},
     {"name": "claim doctor", "summary": "检查/修复认领；MCP 不再提供", "audience": "any"},
     {"name": "lease show", "summary": "查看单个 REQ 的租约历史；MCP 用 lease_list --all", "audience": "any"},
@@ -5602,6 +5606,9 @@ def build_parser() -> argparse.ArgumentParser:
     arg("--all", action="store_true", help="list 显示历史记录")
     arg("--no-fetch", action="store_true", help="读取本地 origin/demand")
 
+    arg = command('whoami', '查看当前 agent 身份、session、PID（同 agent whoami）', cmd_whoami)
+    arg("--json", action="store_true")
+
     arg = command('agent', '查看/绑定当前 agent 身份', cmd_agent)
     arg("action",
         choices=["whoami", "check", "bind", "unbind", "register", "roster",
@@ -5767,7 +5774,7 @@ def main(argv: list[str] | None = None) -> int:
         os.environ["AW_NO_BIND"] = "1"
     if getattr(args, "agent_token", None):
         os.environ["AW_AGENT_TOKEN"] = args.agent_token
-    if getattr(args.func, "__name__", "") in ("cmd_agent", "cmd_claim", "cmd_lease"):
+    if getattr(args.func, "__name__", "") in ("cmd_agent", "cmd_whoami", "cmd_claim", "cmd_lease"):
         os.environ["AW_MAP_WRITE"] = "1"
     try:
         return args.func(args)

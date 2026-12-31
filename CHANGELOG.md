@@ -2,6 +2,12 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。
 
+## [2.15.4] - 2026-12-31
+
+### 修复：workspace 顶层 whoami 别名
+
+- workspace 模式支持顶层 `aw.py whoami`（等价 `aw.py agent whoami`），与 single 模式命令一致；子 Agent 仍按 `SUBAGENT_NO_*` 拒绝。
+
 ## [2.15.3] - 2026-12-30
 
 ### 修复：恢复角色子 Agent 与通用唤醒提示
